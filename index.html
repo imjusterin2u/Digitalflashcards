@@ -347,6 +347,10 @@ function swatchesHTML(cur, fn) {
 }
 function setTheme(id) { const d = deck(); if (!d) return; d.theme = id; save(d); render(); speak(themeOf(d).name); }
 
+let inFrame = false;
+try { inFrame = window.self !== window.top; } catch (_) { inFrame = true; }
+if (inFrame) srBroken = true; // pages inside the Google Arcade can't use the mic directly; keyboard dictation still works
+
 /* ---------- Router ---------- */
 let view = 'home', state = {};
 function go(v, s = {}) { stopListening(); hush(); if (v !== 'create') releaseMic(); else if (recorder) { try { recorder.stop(); } catch (_) {} } view = v; state = s; render(); window.scrollTo(0, 0); }
@@ -477,7 +481,10 @@ function vCreate() {
     if (st === 'good') msg = `<div class="msg good">✅ Great job! You said it!</div>`;
     else if (st === 'retry') msg = rec ? `<div class="msg try">Listen to the computer again, then record one more time.</div>`
       : `<div class="msg try">Close! I heard: “${esc(s.heard)}”. Listen again and try one more time.</div>`;
-    else if (st === 'nothing') msg = `<div class="msg try">I didn't hear anything. Tap the mic and say the word.</div>`;
+    else if (st === 'nothing') msg = s.mode === 'keyboard' ? `<div class="msg try">Tap the box, then use the 🎤 on your keyboard and say the word.</div>`
+      : `<div class="msg try">I didn't hear anything. Tap the mic and say the word.</div>`;
+    else if (st === 'typed') msg = `<div class="msg try">It looks like you typed it. Use the 🎤 on your keyboard and say it out loud!</div>`;
+    else if (st === 'micoff') msg = `<div class="msg info">Let's use your keyboard's microphone instead.</div>`;
     else if (out) msg = `<div class="msg info">${rec ? '' : `I heard: “${esc(s.heard)}”. `}That's a tricky one! You can hear it again and try, or move on. If you move on, it gets a ⭐ so you can practice it later.</div>`;
     else if (st === 'blocked') msg = `<div class="msg info">${MIC_HELP}<br><small>Code: ${esc(s.errCode || '')}</small></div>`;
     else if (st === 'norec') msg = `<div class="msg info">This browser can't record. You can skip this step for now.<br><small>Code: ${esc(s.errCode || '')}</small></div>`;
@@ -486,6 +493,12 @@ function vCreate() {
     else if (out) actions = `<button class="primary big" onclick="Object.assign(state,{tries:0,status:'',rec:'idle'});render();speak(state.term)">🔊 Hear it again</button>
       <button class="big mt" onclick="toStep4(true)">Move on →</button>`;
     else if (st === 'blocked' || st === 'norec') actions = `<button class="primary big" onclick="toStep4(false)">Skip this step →</button>`;
+    else if (s.mode === 'keyboard') actions = `<p class="center"><b>Tap the box, then tap 🎤 on your keyboard and say the word.</b><br>
+      <span class="muted">No 🎤 on screen? Use your keyboard's mic key or dictation shortcut. On a Mac, press the 🎤 key (or Fn twice).</span></p>
+      <input id="sayBox" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="🎤 Say it here" style="text-align:center;font-size:1.3em">
+      <button class="primary big mt" onclick="checkSaid()">Check ✓</button>
+      ${inFrame ? '' : `<button class="big mt" onclick="Object.assign(state,{mode:'record',status:'',rec:'idle'});render()">🎙️ Record &amp; compare instead</button>`}
+      <div class="tries mt" aria-label="Tries used">${tries}</div>`;
     else if (!rec) actions = `<button class="mic ${s.listening ? 'listening' : ''}" aria-label="Say the word" onclick="sayIt()">🎤</button>
       <p class="center muted">${s.listening ? 'Listening… say the word now.' : 'Tap the mic, then say the word.'}</p><div class="tries" aria-label="Tries used">${tries}</div>`;
     else if (s.rec === 'done') actions = `<p class="center"><b>Listen and compare.</b> Do you sound like the computer?</p>
@@ -497,6 +510,7 @@ function vCreate() {
       <p class="center muted">${s.rec === 'recording' ? 'Recording… say the word, then tap to stop.' : 'Tap the mic and say the word. Then you\'ll hear yourself and compare.'}</p><div class="tries" aria-label="Tries used">${tries}</div>`;
     h = `<div class="panel">${stepsBar(3)}<div class="steptitle">Step 3 of 4 · Say it</div>
       <div class="term">${esc(s.term)}</div>${st === 'good' ? '' : hearRow()}${msg}${actions}</div>`;
+    $('app').innerHTML = h; bindSayBox(); return;
   }
   if (s.step === 4) {
     h = `<div class="panel">${stepsBar(4)}<div class="steptitle">Step 4 of 4 · Write the definition</div>
@@ -523,7 +537,7 @@ function toStep2() {
   Object.assign(state, { term: t, err: '', step: 2 }); render(); speak(t);
 }
 const KEYBOARD_TIP = `<div class="msg info">💡 Want to talk instead of type? Tap the box, then tap the 🎤 on your keyboard.</div>`;
-function toStep3() { Object.assign(state, { step: 3, tries: 0, status: '', heard: '', listening: false, mode: srBroken ? 'record' : 'speech', rec: 'idle' }); render(); }
+function toStep3() { Object.assign(state, { step: 3, tries: 0, status: '', heard: '', listening: false, mode: srBroken ? 'keyboard' : 'speech', rec: 'idle', said: '', typed: 0 }); render(); }
 function recordIt() {
   if (state.rec === 'recording') { if (recorder) recorder.stop(); return; }
   const tok = state; hush();
@@ -535,10 +549,37 @@ function recordIt() {
   }).catch(e => {
     if (state !== tok) return;
     state.rec = 'idle';
-    state.status = (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) ? 'blocked' : 'norec';
     state.errCode = errCode(e);
+    if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) { state.mode = 'keyboard'; state.status = 'micoff'; }
+    else state.status = 'norec';
     render();
   });
+}
+function bindSayBox() {
+  const b = $('sayBox'); if (!b) return;
+  b.value = state.said || '';
+  b.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); checkSaid(); return; }
+    if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) state.typed++;
+  });
+  b.addEventListener('input', () => {
+    state.said = b.value;
+    clearTimeout(state.autoT);
+    state.autoT = setTimeout(() => {
+      if (state.step === 3 && state.mode === 'keyboard' && state.typed < 3 && matches(state.term, [b.value])) { state.status = 'good'; render(); }
+    }, 900);
+  });
+  try { b.focus(); } catch (_) {}
+}
+function checkSaid() {
+  const b = $('sayBox'); const v = (b ? b.value : '').trim();
+  clearTimeout(state.autoT);
+  if (!v) { state.status = 'nothing'; render(); return; }
+  if (state.typed >= 3) { Object.assign(state, { status: 'typed', said: '', typed: 0 }); render(); return; }
+  if (matches(state.term, [v])) state.status = 'good';
+  else { state.tries++; state.heard = v; state.status = state.tries >= 3 ? 'out' : 'retry'; }
+  state.said = ''; state.typed = 0;
+  render();
 }
 function compareClip() { playClip(state.clipURL, () => speak(state.term)); }
 function recTryAgain() {
@@ -562,13 +603,13 @@ function sayIt() {
     onNothing: () => {
       if (state !== tok) return; state.listening = false;
       state.silent = (state.silent || 0) + 1;
-      if (state.silent >= 2) { srBroken = true; Object.assign(state, { mode: 'record', rec: 'idle', status: '' }); }
+      if (state.silent >= 2) { srBroken = true; Object.assign(state, { mode: 'keyboard', rec: 'idle', status: '' }); }
       else state.status = 'nothing';
       render();
     },
     onError: code => {
       if (state !== tok) return; state.listening = false;
-      srBroken = true; Object.assign(state, { mode: 'record', rec: 'idle', status: '' });
+      srBroken = true; Object.assign(state, { mode: 'keyboard', rec: 'idle', status: '' });
       render();
     }
   });
@@ -847,9 +888,7 @@ document.addEventListener('keydown', e => {
   }
 });
 
-let inFrame = false;
-try { inFrame = window.self !== window.top; } catch (_) { inFrame = true; }
-if (inFrame) {
+if (false) { // banner off: github.io is blocked at school, so the Arcade is the way in
   $('frameNote').hidden = false;
   if (/^https?:/.test(location.protocol) && !/googleusercontent|script\.google/.test(location.host)) $('ownTab').href = location.href;
 }
