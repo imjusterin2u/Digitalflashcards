@@ -189,7 +189,7 @@ async function signIn() {
   try { await FB.signIn(); }
   catch (e) {
     signInError = e.code === 'auth/unauthorized-domain' ? 'This website isn\'t approved for sign-in yet. Ask your teacher.'
-      : (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') ? '' : 'Sign-in didn\'t work. Try again.';
+      : (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') ? '' : 'Sign-in didn\'t work. Try again. (Code: ' + (e.code || e.message) + ')';
     render();
   }
 }
