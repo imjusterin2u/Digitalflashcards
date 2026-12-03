@@ -1,6 +1,6 @@
 {
   "hosting": {
     "public": ".",
-    "ignore": ["firebase.json", "database.rules.json", "deploy.sh", "**/.*"]
+    "ignore": ["firebase.json", "database.rules.json", "deploy.sh", "**/.*", "**/node_modules/**"]
   }
 }
