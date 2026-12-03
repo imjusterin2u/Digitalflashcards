@@ -199,6 +199,10 @@ async function signOutNow() {
 function startCloud() {
   if (!window.FB) return;
   FB.onAuth(async u => {
+    if (u && !/@(hmstudents|hill-murray)\.org$/i.test(u.email || '')) {
+      signInError = 'Please sign in with your school account (@hmstudents.org).';
+      await FB.signOut(); return;
+    }
     user = u; cloudReady = false;
     if (u) { setSync('saving'); await syncFromCloud(); }
     else setSync('off');
