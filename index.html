@@ -68,6 +68,9 @@ hr{border:none;border-top:2px solid var(--steel);margin:20px 0}
 .danger{border-color:#c62828;color:#c62828}
 .toggle{display:flex;align-items:center;gap:12px;margin:12px 0;font-weight:600}
 .toggle input{width:28px;height:28px}
+.cimg{display:block;max-width:100%;max-height:260px;margin:12px auto 0;border-radius:10px;object-fit:contain;background:#fff}
+.flip .cimg{max-height:200px}
+.pc .pimg{max-width:100%;max-height:1.2in;object-fit:contain;margin-bottom:.06in;border-radius:4px}
 .flip .side,.flip .muted{color:inherit;opacity:.75}
 .swatches{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
 .sw{width:64px;height:48px;min-height:0;padding:0;border:3px solid #fff;box-shadow:0 0 0 2px var(--steel);font-weight:800}
@@ -152,7 +155,7 @@ async function pushCloud() {
   const t0 = Date.now(), decks = {};
   DB.decks.forEach(d => decks[d.id] = d);
   try {
-    await FB.set('users/' + user.uid, { decks, settings: DB.settings, email: user.email || '', updatedAt: t0 });
+    await FB.update('users/' + user.uid, { decks, settings: DB.settings, email: user.email || '', updatedAt: t0 });
     DB.lastSync = t0; saveLocal(); setSync('saved');
   } catch (e) { console.warn(e); setSync('error'); }
 }
@@ -180,7 +183,7 @@ async function syncFromCloud() {
   DB.decks = merged;
   if (val && val.settings && DB.owner === user.uid) Object.assign(DB.settings, val.settings);
   DB.owner = user.uid;
-  cloudReady = true; saveLocal(); pushCloud();
+  cloudReady = true; saveLocal(); pushCloud(); uploadPendingImages();
   if (SAFE_RERENDER.includes(view)) render();
 }
 let cloudError = '', signInError = '';
@@ -198,7 +201,7 @@ async function signOutNow() {
   clearTimeout(cloudTimer);
   if (syncState === 'saving') await pushCloud();
   await FB.signOut();
-  DB.decks = []; delete DB.owner; DB.lastSync = 0; saveLocal();
+  DB.decks = []; delete DB.owner; DB.lastSync = 0; saveLocal(); clearLocalImages();
   go('home');
 }
 function startCloud() {
@@ -380,6 +383,105 @@ function swatchesHTML(cur, fn) {
 }
 function setTheme(id) { const d = deck(); if (!d) return; d.theme = id; save(d); render(); speak(themeOf(d).name); }
 
+/* ---------- Card pictures ----------
+   Pictures are shrunk, then kept on the device (IndexedDB) and in the student's account at users/<uid>/images/<id>.
+   Cards only hold the picture's id, so saving words never re-uploads pictures. */
+const IMG = { mem: {} };
+function idb() {
+  return IMG.db || (IMG.db = new Promise((res, rej) => {
+    const r = indexedDB.open('sayit-images', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('img');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+}
+async function idbDo(mode, fn) {
+  try { const db = await idb(); return await new Promise(res => { const st = db.transaction('img', mode).objectStore('img'); const q = fn(st); if (!q) return res(null); q.onsuccess = () => res(q.result ?? null); q.onerror = () => res(null); }); }
+  catch (_) { return null; }
+}
+const idbGet = k => idbDo('readonly', st => st.get(k));
+const idbPut = (k, v) => idbDo('readwrite', st => st.put(v, k));
+const idbDel = k => idbDo('readwrite', st => st.delete(k));
+function clearLocalImages() { IMG.mem = {}; idbDo('readwrite', st => st.clear()); }
+async function getImage(id) {
+  if (!id) return null;
+  if (IMG.mem[id]) return IMG.mem[id];
+  let d = await idbGet(id);
+  if (!d && user && window.FB) { try { d = await FB.get('users/' + user.uid + '/images/' + id); if (d) idbPut(id, d); } catch (_) {} }
+  if (d) IMG.mem[id] = d;
+  return d;
+}
+async function putImage(id, data) {
+  IMG.mem[id] = data; await idbPut(id, data);
+  if (user && cloudReady && window.FB) { try { await FB.set('users/' + user.uid + '/images/' + id, data); return true; } catch (_) {} }
+  return false;
+}
+function dropImage(id) {
+  if (!id) return;
+  delete IMG.mem[id]; idbDel(id);
+  if (user && cloudReady && window.FB) FB.set('users/' + user.uid + '/images/' + id, null).catch(() => {});
+}
+async function uploadPendingImages() {
+  let changed = null;
+  for (const d of DB.decks) for (const c of d.cards) {
+    if (c.imgId && !c.imgUp) { const data = await getImage(c.imgId); if (data && await putImage(c.imgId, data)) { c.imgUp = true; changed = d; } }
+  }
+  if (changed) save(changed);
+}
+function hydrateImages() {
+  document.querySelectorAll('img[data-img]').forEach(async el => {
+    const d = await getImage(el.dataset.img);
+    if (d) { el.src = d; el.removeAttribute('data-img'); } else el.remove();
+  });
+}
+const imgTag = (id, cls = 'cimg') => id ? `<img data-img="${id}" class="${cls}" alt="Card picture">` : '';
+function fileToDataURL(f) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); }); }
+function shrinkImage(src, max = 900) {
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
+      const w = Math.round(im.naturalWidth * k), h = Math.round(im.naturalHeight * k);
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.drawImage(im, 0, 0, w, h);
+      res(c.toDataURL('image/jpeg', 0.8));
+    };
+    im.onerror = rej; im.src = src;
+  });
+}
+async function acceptImage(blob) {
+  if (!blob || !/^image\//.test(blob.type)) return picMsg('That isn\'t a picture. Try a screenshot.');
+  try { state.img = await shrinkImage(await fileToDataURL(blob)); state.imgChanged = true; showPicPreview(); }
+  catch (_) { picMsg('That picture couldn\'t be opened. Try another one.'); }
+}
+const IS_MAC = /Mac/.test(navigator.platform) && !('ontouchend' in document);
+function picBoxHTML() {
+  if (state.imgLoading) return '<p class="muted">Loading picture…</p>';
+  if (state.img) return `<img src="${state.img}" class="cimg" alt="Card picture">
+    <div class="row mt"><button class="grow" onclick="pickPicture()">🔄 Change</button>
+    <button class="grow danger" onclick="state.img=null;state.imgChanged=true;showPicPreview()">✕ Remove</button></div>`;
+  return `<div class="row"><button class="grow" onclick="pastePicture()">📋 Paste picture</button><button class="grow" onclick="pickPicture()">🖼️ Choose picture</button></div>
+    <p class="muted" style="margin:8px 0 0">📸 Take a screenshot of your class slides or notes${IS_MAC ? ' (<b>Cmd + Ctrl + Shift + 4</b>), then tap Paste.' : ', save it to Photos, then tap Choose picture.'}</p><div id="picMsg"></div>`;
+}
+const picUI = () => `<label>Picture <span class="muted" style="font-weight:400">(optional)</span></label><div id="picBox">${picBoxHTML()}</div>`;
+function showPicPreview() { const b = $('picBox'); if (b) b.innerHTML = picBoxHTML(); }
+function picMsg(h) { const m = $('picMsg'); if (m) m.innerHTML = `<div class="msg info">${h}</div>`; }
+function pickPicture() {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*';
+  i.onchange = () => i.files[0] && acceptImage(i.files[0]); i.click();
+}
+async function pastePicture() {
+  try {
+    const items = await navigator.clipboard.read();
+    for (const it of items) { const t = it.types.find(t => t.startsWith('image/')); if (t) return acceptImage(await it.getType(t)); }
+    picMsg('No picture is copied yet. Take a screenshot first.');
+  } catch (_) { picMsg(IS_MAC ? 'Press <b>Cmd + V</b> to paste your picture.' : 'Tap <b>🖼️ Choose picture</b> to pick your screenshot from Photos.'); }
+}
+document.addEventListener('paste', e => {
+  if (!$('picBox')) return;
+  const it = [...((e.clipboardData && e.clipboardData.items) || [])].find(i => i.type.startsWith('image/'));
+  if (it) { e.preventDefault(); acceptImage(it.getAsFile()); }
+});
+
 let inFrame = false;
 try { inFrame = window.self !== window.top; } catch (_) { inFrame = true; }
 if (inFrame) srBroken = true; // pages inside the Google Arcade can't use the mic directly; keyboard dictation still works
@@ -397,6 +499,7 @@ function render() {
   document.body.classList.toggle('easy', !!DB.settings.easy);
   $('backBtn').style.visibility = view === 'home' ? 'hidden' : 'visible';
   ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings, print: vPrint })[view]();
+  hydrateImages();
 }
 
 /* ---------- Home ---------- */
@@ -466,7 +569,7 @@ function vDeck() {
   d.cards.forEach(c => {
     h += `<div class="cardrow">
       <button class="icon" aria-label="Hear ${esc(c.term)}" onclick="speakCard('${c.id}','term')">🔊</button>
-      <div class="t"><b>${esc(c.term)}</b><small>${esc(c.def)}</small></div>
+      <div class="t"><b>${esc(c.term)}${c.imgId ? ' 🖼️' : ''}</b><small>${esc(c.def)}</small></div>
       <button class="star" aria-label="Star" onclick="toggleStar('${c.id}')">${c.star ? '⭐' : '☆'}</button>
       <button class="icon" aria-label="Edit" onclick="go('edit',{deckId:'${d.id}',cardId:'${c.id}'})">✏️</button></div>`;
   });
@@ -479,6 +582,7 @@ function speakCard(id, side) { const c = card(id); if (c) speak(side === 'term' 
 function toggleStar(id) { const c = card(id); if (!c) return; c.star = !c.star; save(deck()); render(); }
 function deleteDeck() {
   const d = deck(); if (!d || !confirm(`Delete “${d.name}” and all its cards?`)) return;
+  d.cards.forEach(c => dropImage(c.imgId));
   DB.decks = DB.decks.filter(x => x.id !== d.id); save(); go('home');
 }
 
@@ -558,6 +662,7 @@ function vCreate() {
       <div class="row mt">${!srBroken ? `<button id="dictBtn" class="grow" onclick="dictate('def','dictBtn')">🎤 Talk to type</button>` : ''}
         <button class="grow" onclick="speak($('def').value.trim())">🔊 Read it to me</button></div>
       <div id="defMsg">${srBroken ? KEYBOARD_TIP : ''}</div>
+      ${picUI()}
       <button class="primary big mt" onclick="saveCard()">✅ Save card</button></div>`;
   }
   if (s.step === 5) {
@@ -701,14 +806,20 @@ function saveCard() {
   stopListening();
   const def = $('def').value.trim();
   if (!def) { $('defMsg').innerHTML = `<div class="msg try">Add what the word means first.</div>`; $('def').focus(); return; }
-  deck().cards.push({ id: uid(), term: state.term, def, star: !!state.star, created: Date.now() });
-  save(deck()); state.step = 5; render();
+  const c = { id: uid(), term: state.term, def, star: !!state.star, created: Date.now() };
+  const d = deck(); d.cards.push(c);
+  if (state.img) { c.imgId = uid(); putImage(c.imgId, state.img).then(ok => { if (ok) { c.imgUp = true; save(d); } }); }
+  save(d); state.step = 5; state.img = null; render();
 }
 
 /* ---------- Edit a card ---------- */
 function vEdit() {
   const c = card(state.cardId); if (!c) return go('deck', { deckId: state.deckId });
   $('title').textContent = 'Edit card';
+  if (c.imgId && state.img === undefined) {
+    state.img = null; state.imgLoading = true;
+    getImage(c.imgId).then(d => { if (state.cardId !== c.id) return; state.imgLoading = false; if (!state.imgChanged) state.img = d; showPicPreview(); });
+  }
   $('app').innerHTML = `<div class="panel">
     <label for="eterm">Word</label>
     <div class="row"><input id="eterm" class="grow" style="width:auto" value="${esc(c.term)}" autocapitalize="off"><button class="icon" onclick="speak($('eterm').value.trim())">🔊</button></div>
@@ -717,17 +828,25 @@ function vEdit() {
     <div class="row mt">${!srBroken ? `<button id="edBtn" class="grow" onclick="dictate('edef','edBtn')">🎤 Talk to type</button>` : ''}
       <button class="grow" onclick="speak($('edef').value.trim())">🔊 Read it to me</button></div>
     <div id="defMsg">${srBroken ? KEYBOARD_TIP : ''}</div>
+    ${picUI()}
     <button class="primary big mt" onclick="saveEdit()">Save changes</button>
     <button class="big mt danger" onclick="deleteCard()">🗑 Delete card</button></div>`;
 }
 function saveEdit() {
   const c = card(state.cardId), t = $('eterm').value.trim(), d = $('edef').value.trim();
   if (!t || !d) { $('defMsg').innerHTML = `<div class="msg try">The word and definition can't be empty.</div>`; return; }
-  c.term = t; c.def = d; save(deck()); go('deck', { deckId: state.deckId });
+  c.term = t; c.def = d;
+  if (state.imgChanged) {
+    if (c.imgId) dropImage(c.imgId);
+    delete c.imgId; delete c.imgUp;
+    if (state.img) { const dk = deck(); c.imgId = uid(); putImage(c.imgId, state.img).then(ok => { if (ok) { c.imgUp = true; save(dk); } }); }
+  }
+  save(deck()); go('deck', { deckId: state.deckId });
 }
 function deleteCard() {
   if (!confirm('Delete this card?')) return;
-  const d = deck(); d.cards = d.cards.filter(c => c.id !== state.cardId); save(d); go('deck', { deckId: d.id });
+  const d = deck(), gone = card(state.cardId); if (gone) dropImage(gone.imgId);
+  d.cards = d.cards.filter(c => c.id !== state.cardId); save(d); go('deck', { deckId: d.id });
 }
 
 /* ---------- Study (flip cards) ---------- */
@@ -744,7 +863,7 @@ function vStudy() {
   $('app').innerHTML = `<p class="center muted">Card ${s.i + 1} of ${s.list.length}</p>
     <div class="panel flip" style="${themeStyle(deck())}" role="button" tabindex="0" onclick="flipCard()">
       <div class="side">${s.flipped ? 'Definition' : 'Word'}</div>
-      <div class="txt">${esc(s.flipped ? c.def : c.term)}</div>
+      <div class="txt">${esc(s.flipped ? c.def : c.term)}</div>${s.flipped ? imgTag(c.imgId) : ''}
       <div class="muted">Tap to flip</div></div>
     <div class="row"><button class="grow" onclick="readSide()">🔊 Read it</button>
       <button class="grow" onclick="readSide(true)">🐢 Slow</button>
@@ -806,7 +925,7 @@ function vQuiz() {
   });
   if (s.answered) {
     const ok = s.answered === c.id;
-    h += `<div class="msg ${ok ? 'good' : 'try'}">${ok ? '✅ Correct!' : `Not quite. The green one matches “${esc(c.term)}.” It's starred ⭐ for practice.`}</div>
+    h += `<div class="msg ${ok ? 'good' : 'try'}">${ok ? '✅ Correct!' : `Not quite. The green one matches “${esc(c.term)}.” It's starred ⭐ for practice.`}</div>${imgTag(c.imgId)}
       <button class="primary big" onclick="state.i++;state.i<state.order.length?newQuestion():render()">${s.i < s.order.length - 1 ? 'Next →' : 'See my score'}</button>`;
   }
   $('app').innerHTML = h;
@@ -828,7 +947,7 @@ function vPrint() {
   const cards = d.cards.filter(c => !s.starredOnly || c.star);
   const st = themeStyle(d, s.saveInk);
   const front = c => c ? `<div class="pc" style="${st}"><div class="pt ${sizeT(c.term)}">${esc(c.term)}</div><div class="tag">${esc(d.subject)} · ${esc(d.name)}</div></div>` : `<div class="pc empty"></div>`;
-  const back = c => c ? `<div class="pc" style="${st}"><div class="pd ${sizeD(c.def)}">${esc(c.def)}</div></div>` : `<div class="pc empty"></div>`;
+  const back = c => c ? `<div class="pc" style="${st}">${imgTag(c.imgId, 'pimg')}<div class="pd ${c.imgId ? (sizeD(c.def) ? 'xs' : 's') : sizeD(c.def)}">${esc(c.def)}</div></div>` : `<div class="pc empty"></div>`;
   let sheets = '';
   if (s.layout === 'fold') {
     for (let i = 0; i < cards.length; i += 4) {
@@ -907,9 +1026,11 @@ function recordTest() {
 }
 
 /* ---------- Export / import ---------- */
-function exportDeck() {
+async function exportDeck() {
   const d = deck();
-  const blob = new Blob([JSON.stringify({ app: 'say-it-flashcards', version: 1, deck: d }, null, 2)], { type: 'application/json' });
+  const out = { ...d, cards: [] };
+  for (const c of d.cards) { const x = { ...c }; delete x.imgUp; if (c.imgId) x.img = await getImage(c.imgId); out.cards.push(x); }
+  const blob = new Blob([JSON.stringify({ app: 'say-it-flashcards', version: 2, deck: out }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = (d.subject + ' - ' + d.name).replace(/[^\w\- ]+/g, '').trim() + '.json';
@@ -924,7 +1045,11 @@ $('importFile').addEventListener('change', e => {
       const data = JSON.parse(r.result), d = data.deck;
       if (!d || !Array.isArray(d.cards)) throw 0;
       const nd = { id: uid(), name: String(d.name || 'Imported deck'), subject: String(d.subject || 'Other'), theme: THEMES.some(t => t.id === d.theme) ? d.theme : 'mint',
-        cards: d.cards.filter(c => c && c.term).map(c => ({ id: uid(), term: String(c.term), def: String(c.def || ''), star: !!c.star, created: c.created || Date.now() })) };
+        cards: d.cards.filter(c => c && c.term).map(c => {
+          const n = { id: uid(), term: String(c.term), def: String(c.def || ''), star: !!c.star, created: c.created || Date.now() };
+          if (typeof c.img === 'string' && c.img.startsWith('data:image/')) { n.imgId = uid(); putImage(n.imgId, c.img).then(ok => { if (ok) { n.imgUp = true; save(nd); } }); }
+          return n;
+        }) };
       DB.decks.push(nd); save(nd); go('deck', { deckId: nd.id });
     } catch (_) { alert('That file isn\'t a Say It! deck.'); }
   };
