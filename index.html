@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Say It! Flashcards</title>
+<style>
+:root{--emerald:#046A38;--kelly:#0DB14B;--forest:#044E27;--celery:#B4D38C;--steel:#D6DCDC;--ink:#1b1f1d;--bg:#f4f7f5;--fs:20px;--ls:0}
+body.easy{--fs:24px;--ls:.05em}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Verdana,sans-serif;font-size:var(--fs);letter-spacing:var(--ls);line-height:1.5;background:var(--bg);color:var(--ink)}
+body.easy .txt,body.easy .term,body.easy textarea,body.easy .ans{word-spacing:.15em;line-height:1.7}
+header{background:var(--emerald);color:#fff;padding:12px 16px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:5}
+header h1{font-size:1.1em;margin:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header button{background:rgba(255,255,255,.15);color:#fff;border:none}
+main{max-width:760px;margin:0 auto;padding:18px 18px 60px}
+button{font:inherit;letter-spacing:inherit;border-radius:14px;border:2px solid var(--emerald);background:#fff;color:var(--emerald);padding:12px 18px;cursor:pointer;min-height:52px;-webkit-tap-highlight-color:transparent}
+button.primary{background:var(--emerald);color:#fff}
+button.big{font-size:1.1em;padding:16px 22px;width:100%}
+button:disabled{opacity:.4;cursor:default}
+button.icon{min-width:52px;padding:8px 12px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.grow{flex:1}
+.panel{background:#fff;border-radius:18px;padding:20px;box-shadow:0 2px 8px rgba(0,0,0,.06);margin-bottom:16px}
+input,textarea,select{font:inherit;letter-spacing:inherit;width:100%;padding:14px;border:2px solid var(--steel);border-radius:12px;background:#fff;color:var(--ink)}
+input:focus,textarea:focus,select:focus{outline:3px solid var(--celery);border-color:var(--emerald)}
+textarea{min-height:150px;resize:vertical}
+label{font-weight:600;display:block;margin:12px 0 6px}
+.steps{display:flex;gap:6px;margin-bottom:12px}
+.steps span{flex:1;height:8px;border-radius:4px;background:var(--steel)}
+.steps span.on{background:var(--kelly)}
+.steptitle{font-size:.8em;color:#555;text-transform:uppercase;letter-spacing:.08em;font-weight:700}
+.term{font-size:2em;font-weight:700;text-align:center;margin:10px 0;word-break:break-word}
+.msg{padding:14px;border-radius:12px;margin:12px 0;font-weight:600}
+.msg.good{background:#e3f6e9;color:var(--forest)}
+.msg.try{background:#fff6e0;color:#6b4200}
+.msg.info{background:#eef2f1;color:#333;font-weight:500}
+.tries{display:flex;gap:8px;justify-content:center;margin:4px 0 0}
+.tries i{width:16px;height:16px;border-radius:50%;background:var(--steel);display:inline-block}
+.tries i.used{background:#e0a100}
+.mic{width:130px;height:130px;border-radius:50%;font-size:3.2em;display:block;margin:12px auto 4px;background:var(--emerald);color:#fff;border:none}
+.mic.listening{background:#c62828;animation:pulse 1s infinite}
+@keyframes pulse{50%{transform:scale(1.07)}}
+.subject{margin:20px 0 8px;color:var(--forest);font-size:.85em;text-transform:uppercase;letter-spacing:.06em;font-weight:700}
+.deck{display:flex;align-items:center;gap:10px;background:#fff;border-radius:14px;padding:14px 16px;margin-bottom:10px;border:2px solid transparent;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.05)}
+.deck:hover{border-color:var(--celery)}
+.deck .name{flex:1;font-weight:600}
+.count{color:#666;font-size:.85em}
+.cardrow{display:flex;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--steel)}
+.cardrow:last-child{border-bottom:none}
+.cardrow .t{flex:1;min-width:0}
+.cardrow .t b{display:block;word-break:break-word}
+.cardrow .t small{color:#555;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.star{border:none;background:none;font-size:1.4em;min-width:48px;padding:4px}
+.flip{min-height:280px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;cursor:pointer;border:3px solid var(--celery)}
+.flip.back{background:#f6fbef}
+.side{font-size:.75em;color:#666;text-transform:uppercase;letter-spacing:.1em}
+.txt{font-size:1.5em;font-weight:600;margin:10px 0;word-break:break-word}
+.choice{display:flex;gap:8px;align-items:stretch;margin-bottom:10px}
+.choice .ans{flex:1;text-align:left;border-color:var(--steel);color:var(--ink);font-weight:500}
+.choice .ans.right{background:#e3f6e9;border-color:var(--kelly)}
+.choice .ans.wrong{background:#fdecea;border-color:#e57373}
+.muted{color:#666;font-size:.9em}
+.center{text-align:center}
+.mt{margin-top:14px}
+hr{border:none;border-top:2px solid var(--steel);margin:20px 0}
+.danger{border-color:#c62828;color:#c62828}
+.toggle{display:flex;align-items:center;gap:12px;margin:12px 0;font-weight:600}
+.toggle input{width:28px;height:28px}
+</style>
+</head>
+<body>
+<header>
+  <button class="icon" id="backBtn" onclick="goBack()" aria-label="Back">←</button>
+  <h1 id="title">Say It! Flashcards</h1>
+  <button class="icon" onclick="go('settings')" aria-label="Settings">⚙️</button>
+</header>
+<main id="app"></main>
+<input type="file" id="importFile" accept=".json,application/json" hidden>
+
+<script>
+/* ---------- Storage ---------- */
+const KEY = 'sayit-flashcards-v1';
+let DB = { decks: [], settings: { rate: 0.9, voiceURI: '', easy: false, autoRead: true } };
+let memOnly = false;
+function load() {
+  try {
+    const s = localStorage.getItem(KEY);
+    if (s) { const d = JSON.parse(s); DB.decks = d.decks || []; Object.assign(DB.settings, d.settings || {}); }
+  } catch (e) { memOnly = true; }
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { memOnly = true; } }
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const $ = id => document.getElementById(id);
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+/* ---------- Text to speech ---------- */
+const hasTTS = 'speechSynthesis' in window;
+let voices = [];
+function loadVoices() { if (hasTTS) voices = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)); }
+if (hasTTS) { loadVoices(); speechSynthesis.onvoiceschanged = () => { loadVoices(); if (view === 'settings') render(); }; }
+function pickVoice() {
+  if (DB.settings.voiceURI) { const v = voices.find(v => v.voiceURI === DB.settings.voiceURI); if (v) return v; }
+  return voices.find(v => v.lang === 'en-US' && /enhanced|premium|samantha|natural/i.test(v.name))
+      || voices.find(v => v.lang === 'en-US') || voices[0];
+}
+function speak(text, slow = false) {
+  if (!hasTTS || !text) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  const v = pickVoice();
+  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
+  u.rate = DB.settings.rate * (slow ? 0.6 : 1);
+  speechSynthesis.speak(u);
+}
+function hush() { if (hasTTS) speechSynthesis.cancel(); }
+
+/* ---------- Speech recognition ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let activeRec = null;
+function listen({ onResult, onError, onNothing }) {
+  if (!SR) { onError('unsupported'); return; }
+  hush();
+  let r; try { r = new SR(); } catch (e) { onError('unsupported'); return; }
+  r.lang = 'en-US'; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
+  let done = false;
+  const finish = () => { done = true; clearTimeout(timer); activeRec = null; };
+  r.onresult = e => {
+    if (done) return;
+    const res = e.results[e.results.length - 1], alts = [];
+    for (let i = 0; i < res.length; i++) alts.push(res[i].transcript.trim());
+    finish(); try { r.stop(); } catch (_) {}
+    onResult(alts);
+  };
+  r.onerror = e => { if (done) return; finish(); (e.error === 'no-speech' || e.error === 'aborted') ? onNothing() : onError(e.error); };
+  r.onend = () => { if (done) return; finish(); onNothing(); };
+  const timer = setTimeout(() => { try { r.stop(); } catch (_) {} }, 9000);
+  activeRec = r;
+  try { r.start(); } catch (e) { finish(); onError('start'); }
+}
+function stopListening() { if (activeRec) { try { activeRec.abort(); } catch (_) {} activeRec = null; } }
+
+const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+function lev(a, b) {
+  const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+  let p = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const c = [i]; for (let j = 1; j <= n; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; }
+  return p[n];
+}
+// "Recognizable" = the computer heard the word, allowing small differences
+function matches(target, alts) {
+  const t = norm(target); if (!t) return false;
+  return alts.some(a => {
+    const h = norm(a); if (!h) return false;
+    if (h === t || h.includes(t)) return true;
+    if (t.length <= 4) return false;
+    return 1 - lev(h, t) / Math.max(h.length, t.length) >= 0.75;
+  });
+}
+const MIC_HELP = `<b>The microphone or dictation is turned off.</b><br>
+  <b>iPad:</b> Settings → Safari → Microphone → Allow, and Settings → General → Keyboard → turn on Dictation.<br>
+  <b>Mac (Safari):</b> Safari menu → Settings for This Website → Microphone → Allow, and System Settings → Keyboard → turn on Dictation.<br>
+  Then reload this page.`;
+
+/* ---------- Router ---------- */
+let view = 'home', state = {};
+function go(v, s = {}) { stopListening(); hush(); view = v; state = s; render(); window.scrollTo(0, 0); }
+function goBack() {
+  if (view === 'create' && state.step > 1 && state.step < 5 && !confirm('Leave without saving this card?')) return;
+  if (['create', 'study', 'quiz', 'edit'].includes(view)) go('deck', { deckId: state.deckId }); else go('home');
+}
+const deck = () => DB.decks.find(d => d.id === state.deckId);
+const card = id => (deck() || { cards: [] }).cards.find(c => c.id === id);
+function render() {
+  document.body.classList.toggle('easy', !!DB.settings.easy);
+  $('backBtn').style.visibility = view === 'home' ? 'hidden' : 'visible';
+  ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings })[view]();
+}
+
+/* ---------- Home ---------- */
+function vHome() {
+  $('title').textContent = 'Say It! Flashcards';
+  const bySub = {};
+  DB.decks.forEach(d => (bySub[d.subject || 'Other'] ??= []).push(d));
+  let h = `<button class="primary big" onclick="go('newDeck')">＋ New deck</button>`;
+  if (memOnly) h += `<div class="msg try">This browser can't save right now. Use 📤 Export to keep your decks.</div>`;
+  if (!DB.decks.length) h += `<div class="panel mt center"><p>No decks yet.</p><p class="muted">Make a deck for each class, like “Biology – Cells.”</p></div>`;
+  Object.keys(bySub).sort().forEach(s => {
+    h += `<div class="subject">${esc(s)}</div>`;
+    bySub[s].forEach(d => {
+      const st = d.cards.filter(c => c.star).length;
+      h += `<div class="deck" role="button" tabindex="0" onclick="go('deck',{deckId:'${d.id}'})"><span class="name">${esc(d.name)}</span><span class="count">${d.cards.length} card${d.cards.length === 1 ? '' : 's'}${st ? ` · ⭐${st}` : ''}</span></div>`;
+    });
+  });
+  h += `<hr><button onclick="$('importFile').click()">📥 Import a deck</button>`;
+  $('app').innerHTML = h;
+}
+
+/* ---------- New deck ---------- */
+function vNewDeck() {
+  $('title').textContent = 'New deck';
+  const subs = [...new Set(DB.decks.map(d => d.subject))];
+  $('app').innerHTML = `<div class="panel">
+    <label for="dsub">Class</label>
+    <input id="dsub" list="subs" placeholder="Biology" autocomplete="off">
+    <datalist id="subs">${subs.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
+    <label for="dname">Deck name</label>
+    <input id="dname" placeholder="Chapter 3 – Cells" autocomplete="off" onkeydown="if(event.key==='Enter')createDeck()">
+    <button class="primary big mt" onclick="createDeck()">Make deck</button></div>`;
+  $('dsub').focus();
+}
+function createDeck() {
+  const name = $('dname').value.trim(), subject = $('dsub').value.trim() || 'Other';
+  if (!name) { $('dname').focus(); return; }
+  const d = { id: uid(), name, subject, cards: [] };
+  DB.decks.push(d); save();
+  go('create', { deckId: d.id, step: 1, term: '' });
+}
+
+/* ---------- Deck ---------- */
+function vDeck() {
+  const d = deck(); if (!d) return go('home');
+  $('title').textContent = d.name;
+  const st = d.cards.filter(c => c.star).length;
+  let h = `<div class="panel"><div class="muted">${esc(d.subject)} · ${d.cards.length} card${d.cards.length === 1 ? '' : 's'}</div>
+    <button class="primary big mt" onclick="go('create',{deckId:'${d.id}',step:1,term:''})">＋ Add a card</button>
+    <div class="row mt">
+      <button class="grow" ${d.cards.length ? '' : 'disabled'} onclick="startStudy(false)">🃏 Study</button>
+      <button class="grow" ${d.cards.length >= 2 ? '' : 'disabled'} onclick="startQuiz()">🎧 Listen &amp; match</button>
+    </div>
+    ${st ? `<button class="big mt" onclick="startStudy(true)">⭐ Practice starred (${st})</button>` : ''}
+    ${d.cards.length < 2 ? `<p class="muted">Add at least 2 cards to play Listen &amp; match.</p>` : ''}</div>`;
+  h += `<div class="panel"><b>Cards</b>`;
+  if (!d.cards.length) h += `<p class="muted">No cards yet.</p>`;
+  d.cards.forEach(c => {
+    h += `<div class="cardrow">
+      <button class="icon" aria-label="Hear ${esc(c.term)}" onclick="speakCard('${c.id}','term')">🔊</button>
+      <div class="t"><b>${esc(c.term)}</b><small>${esc(c.def)}</small></div>
+      <button class="star" aria-label="Star" onclick="toggleStar('${c.id}')">${c.star ? '⭐' : '☆'}</button>
+      <button class="icon" aria-label="Edit" onclick="go('edit',{deckId:'${d.id}',cardId:'${c.id}'})">✏️</button></div>`;
+  });
+  h += `</div><div class="row"><button onclick="exportDeck()">📤 Export deck</button><button class="danger" onclick="deleteDeck()">🗑 Delete deck</button></div>`;
+  $('app').innerHTML = h;
+}
+function speakCard(id, side) { const c = card(id); if (c) speak(side === 'term' ? c.term : c.def); }
+function toggleStar(id) { const c = card(id); if (!c) return; c.star = !c.star; save(); render(); }
+function deleteDeck() {
+  const d = deck(); if (!d || !confirm(`Delete “${d.name}” and all its cards?`)) return;
+  DB.decks = DB.decks.filter(x => x.id !== d.id); save(); go('home');
+}
+
+/* ---------- Create a card (4 steps) ---------- */
+function stepsBar(n) { return `<div class="steps">${[1, 2, 3, 4].map(i => `<span class="${i <= n ? 'on' : ''}"></span>`).join('')}</div>`; }
+function hearRow(term) {
+  return `<div class="row" style="justify-content:center"><button onclick="speak(state.term)">🔊 Hear it</button><button onclick="speak(state.term,true)">🐢 Slow</button></div>`;
+}
+function vCreate() {
+  const d = deck(); if (!d) return go('home');
+  $('title').textContent = d.name;
+  const s = state; let h = '';
+  if (s.step === 1) {
+    h = `<div class="panel">${stepsBar(1)}<div class="steptitle">Step 1 of 4 · Type the word</div>
+      <input id="term" class="mt" value="${esc(s.term)}" placeholder="Type the word" autocomplete="off" autocapitalize="off" spellcheck="true"
+        onkeydown="if(event.key==='Enter')toStep2()">
+      <div class="row mt"><button onclick="speak($('term').value.trim())">🔊 Read it to me</button></div>
+      ${s.err ? `<div class="msg try">${esc(s.err)}</div>` : ''}
+      <button class="primary big mt" onclick="toStep2()">Next →</button></div>`;
+    $('app').innerHTML = h; $('term').focus(); return;
+  }
+  if (s.step === 2) {
+    h = `<div class="panel">${stepsBar(2)}<div class="steptitle">Step 2 of 4 · Listen</div>
+      <div class="term">${esc(s.term)}</div>${hearRow()}
+      <p class="center muted">Listen to how it sounds. Then you'll say it.</p>
+      <button class="primary big" onclick="toStep3()">I'm ready to say it →</button>
+      <button class="big mt" onclick="state.step=1;render()">← Change the word</button></div>`;
+  }
+  if (s.step === 3) {
+    const st = s.status, out = st === 'out';
+    let msg = '';
+    if (st === 'good') msg = `<div class="msg good">✅ Great job! You said it!</div>`;
+    else if (st === 'retry') msg = `<div class="msg try">Close! I heard: “${esc(s.heard)}”. Listen again and try one more time.</div>`;
+    else if (st === 'nothing') msg = `<div class="msg try">I didn't hear anything. Tap the mic and say the word.</div>`;
+    else if (out) msg = `<div class="msg info">I heard: “${esc(s.heard)}”. That's a tricky one! You can hear it again and try, or move on. If you move on, it gets a ⭐ so you can practice it later.</div>`;
+    else if (st === 'blocked') msg = `<div class="msg info">${MIC_HELP}</div>`;
+    else if (st === 'unsupported' || st === 'network') msg = `<div class="msg info">${st === 'network' ? 'The speech checker needs the internet and couldn\'t connect.' : 'This browser can\'t check speech. Try Safari or Chrome.'} You can skip this step for now.</div>`;
+    const tries = [0, 1, 2].map(i => `<i class="${i < s.tries ? 'used' : ''}"></i>`).join('');
+    let actions;
+    if (st === 'good') actions = `<button class="primary big" onclick="toStep4(false)">Flip the card →</button>`;
+    else if (out) actions = `<button class="primary big" onclick="state.tries=0;state.status='';render();speak(state.term)">🔊 Hear it again</button>
+      <button class="big mt" onclick="toStep4(true)">Move on →</button>`;
+    else if (['blocked', 'unsupported', 'network'].includes(st)) actions = `<button class="primary big" onclick="toStep4(false)">Skip this step →</button>`;
+    else actions = `<button class="mic ${s.listening ? 'listening' : ''}" aria-label="Say the word" onclick="sayIt()">🎤</button>
+      <p class="center muted">${s.listening ? 'Listening… say the word now.' : 'Tap the mic, then say the word.'}</p><div class="tries" aria-label="Tries used">${tries}</div>`;
+    h = `<div class="panel">${stepsBar(3)}<div class="steptitle">Step 3 of 4 · Say it</div>
+      <div class="term">${esc(s.term)}</div>${st === 'good' ? '' : hearRow()}${msg}${actions}</div>`;
+  }
+  if (s.step === 4) {
+    h = `<div class="panel">${stepsBar(4)}<div class="steptitle">Step 4 of 4 · Write the definition</div>
+      <div class="row mt"><b class="grow" style="font-size:1.3em">${esc(s.term)}</b><button class="icon" onclick="speak(state.term)" aria-label="Hear the word">🔊</button>${s.star ? '<span>⭐</span>' : ''}</div>
+      <label for="def">What does it mean?</label>
+      <textarea id="def" placeholder="Type or tap 🎤 Talk to type" oninput="state.def=this.value">${esc(s.def || '')}</textarea>
+      <div class="row mt">${SR ? `<button id="dictBtn" class="grow" onclick="dictate('def','dictBtn')">🎤 Talk to type</button>` : ''}
+        <button class="grow" onclick="speak($('def').value.trim())">🔊 Read it to me</button></div>
+      <div id="defMsg"></div>
+      <button class="primary big mt" onclick="saveCard()">✅ Save card</button></div>`;
+  }
+  if (s.step === 5) {
+    h = `<div class="panel center"><div style="font-size:3em">🎉</div><div class="term">Card saved!</div>
+      <p class="muted">“${esc(s.term)}” is in ${esc(d.name)}.</p>
+      <button class="primary big" onclick="go('create',{deckId:'${d.id}',step:1,term:''})">＋ Add another card</button>
+      <button class="big mt" onclick="go('deck',{deckId:'${d.id}'})">Done</button></div>`;
+  }
+  $('app').innerHTML = h;
+}
+function toStep2() {
+  const t = $('term').value.trim();
+  if (!t) { $('term').focus(); return; }
+  if (deck().cards.some(c => norm(c.term) === norm(t))) { state.term = t; state.err = 'That word is already in this deck.'; return render(); }
+  Object.assign(state, { term: t, err: '', step: 2 }); render(); speak(t);
+}
+function toStep3() { Object.assign(state, { step: 3, tries: 0, status: '', heard: '', listening: false }); render(); }
+function toStep4(star) { stopListening(); Object.assign(state, { step: 4, star: !!star, listening: false }); render(); }
+function sayIt() {
+  if (state.listening) { stopListening(); return; }
+  const tok = state;
+  state.listening = true; state.status = ''; render();
+  listen({
+    onResult: alts => {
+      if (state !== tok) return;
+      state.listening = false; state.heard = alts[0] || '';
+      if (matches(state.term, alts)) state.status = 'good';
+      else { state.tries++; state.status = state.tries >= 3 ? 'out' : 'retry'; }
+      render();
+    },
+    onNothing: () => { if (state !== tok) return; state.listening = false; state.status = 'nothing'; render(); },
+    onError: code => {
+      if (state !== tok) return; state.listening = false;
+      state.status = (code === 'not-allowed' || code === 'service-not-allowed') ? 'blocked' : code === 'network' ? 'network' : 'unsupported';
+      render();
+    }
+  });
+}
+// Talk-to-type: adds what the student says to a text box
+function dictate(fieldId, btnId) {
+  const btn = $(btnId);
+  if (activeRec) { stopListening(); btn.textContent = '🎤 Talk to type'; return; }
+  btn.textContent = '⏹ Listening… tap to stop';
+  const tok = state;
+  const reset = () => { const b = $(btnId); if (b) b.textContent = '🎤 Talk to type'; };
+  listen({
+    onResult: alts => {
+      reset(); if (state !== tok) return;
+      const f = $(fieldId); if (!f) return;
+      let add = alts[0] || '';
+      if (!f.value.trim()) add = add.charAt(0).toUpperCase() + add.slice(1);
+      f.value = (f.value.trim() ? f.value.trim() + ' ' : '') + add;
+      f.dispatchEvent(new Event('input'));
+    },
+    onNothing: reset,
+    onError: code => {
+      reset(); const m = $('defMsg');
+      if (m) m.innerHTML = `<div class="msg info">${(code === 'not-allowed' || code === 'service-not-allowed') ? MIC_HELP : 'Talk to type isn\'t working right now. You can type instead.'}</div>`;
+    }
+  });
+}
+function saveCard() {
+  stopListening();
+  const def = $('def').value.trim();
+  if (!def) { $('defMsg').innerHTML = `<div class="msg try">Add what the word means first.</div>`; $('def').focus(); return; }
+  deck().cards.push({ id: uid(), term: state.term, def, star: !!state.star, created: Date.now() });
+  save(); state.step = 5; render();
+}
+
+/* ---------- Edit a card ---------- */
+function vEdit() {
+  const c = card(state.cardId); if (!c) return go('deck', { deckId: state.deckId });
+  $('title').textContent = 'Edit card';
+  $('app').innerHTML = `<div class="panel">
+    <label for="eterm">Word</label>
+    <div class="row"><input id="eterm" class="grow" style="width:auto" value="${esc(c.term)}" autocapitalize="off"><button class="icon" onclick="speak($('eterm').value.trim())">🔊</button></div>
+    <label for="edef">Definition</label>
+    <textarea id="edef">${esc(c.def)}</textarea>
+    <div class="row mt">${SR ? `<button id="edBtn" class="grow" onclick="dictate('edef','edBtn')">🎤 Talk to type</button>` : ''}
+      <button class="grow" onclick="speak($('edef').value.trim())">🔊 Read it to me</button></div>
+    <div id="defMsg"></div>
+    <button class="primary big mt" onclick="saveEdit()">Save changes</button>
+    <button class="big mt danger" onclick="deleteCard()">🗑 Delete card</button></div>`;
+}
+function saveEdit() {
+  const c = card(state.cardId), t = $('eterm').value.trim(), d = $('edef').value.trim();
+  if (!t || !d) { $('defMsg').innerHTML = `<div class="msg try">The word and definition can't be empty.</div>`; return; }
+  c.term = t; c.def = d; save(); go('deck', { deckId: state.deckId });
+}
+function deleteCard() {
+  if (!confirm('Delete this card?')) return;
+  const d = deck(); d.cards = d.cards.filter(c => c.id !== state.cardId); save(); go('deck', { deckId: d.id });
+}
+
+/* ---------- Study (flip cards) ---------- */
+function startStudy(starredOnly) {
+  const d = deck();
+  const list = d.cards.filter(c => !starredOnly || c.star).map(c => c.id);
+  if (!list.length) return;
+  go('study', { deckId: d.id, list, i: 0, flipped: false, starredOnly });
+  readSide();
+}
+function vStudy() {
+  const s = state, c = card(s.list[s.i]); if (!c) return go('deck', { deckId: s.deckId });
+  $('title').textContent = s.starredOnly ? '⭐ Practice' : 'Study';
+  $('app').innerHTML = `<p class="center muted">Card ${s.i + 1} of ${s.list.length}</p>
+    <div class="panel flip ${s.flipped ? 'back' : ''}" role="button" tabindex="0" onclick="flipCard()">
+      <div class="side">${s.flipped ? 'Definition' : 'Word'}</div>
+      <div class="txt">${esc(s.flipped ? c.def : c.term)}</div>
+      <div class="muted">Tap to flip</div></div>
+    <div class="row"><button class="grow" onclick="readSide()">🔊 Read it</button>
+      <button class="grow" onclick="readSide(true)">🐢 Slow</button>
+      <button class="grow" onclick="toggleStar('${c.id}')">${c.star ? '⭐ Starred' : '☆ Star it'}</button></div>
+    <div class="row mt"><button class="grow" ${s.i ? '' : 'disabled'} onclick="moveCard(-1)">← Back</button>
+      <button class="grow primary" onclick="moveCard(1)">${s.i < s.list.length - 1 ? 'Next →' : 'Finish ✓'}</button></div>
+    <button class="big mt" onclick="state.list=shuffle(state.list);state.i=0;state.flipped=false;render();readSide()">🔀 Shuffle</button>`;
+}
+function readSide(slow) { if (view !== 'study') return; const c = card(state.list[state.i]); if (c) speak(state.flipped ? c.def : c.term, slow); }
+function flipCard() { state.flipped = !state.flipped; render(); if (DB.settings.autoRead) readSide(); }
+function moveCard(n) {
+  const j = state.i + n;
+  if (j >= state.list.length) return go('deck', { deckId: state.deckId });
+  if (j < 0) return;
+  state.i = j; state.flipped = false; render(); if (DB.settings.autoRead) readSide();
+}
+
+/* ---------- Listen & match (quiz) ---------- */
+function startQuiz() {
+  const d = deck();
+  go('quiz', { deckId: d.id, order: shuffle(d.cards.map(c => c.id)), i: 0, score: 0, missed: 0 });
+  newQuestion();
+}
+function newQuestion() {
+  const s = state, d = deck(), c = card(s.order[s.i]);
+  const others = shuffle(d.cards.filter(x => x.id !== c.id && norm(x.def) !== norm(c.def))).slice(0, 3);
+  Object.assign(s, { choices: shuffle([c, ...others].map(x => x.id)), answered: null, showWord: false });
+  render(); speak(c.term);
+}
+function vQuiz() {
+  const s = state, d = deck(); if (!d) return go('home');
+  $('title').textContent = 'Listen & match';
+  if (s.i >= s.order.length) {
+    const pct = s.score / s.order.length;
+    $('app').innerHTML = `<div class="panel center"><div style="font-size:3em">${pct >= .8 ? '🏆' : pct >= .5 ? '🌟' : '💪'}</div>
+      <div class="term">${s.score} of ${s.order.length}</div>
+      <p>${pct >= .8 ? 'Amazing work!' : pct >= .5 ? 'Nice job. You\'re getting there!' : 'Good practice! Every round helps.'}</p>
+      ${s.missed ? `<p class="muted">Words you missed got a ⭐ so you can practice them.</p>` : ''}
+      <button class="primary big" onclick="startQuiz()">🔁 Play again</button>
+      ${d.cards.some(c => c.star) ? `<button class="big mt" onclick="startStudy(true)">⭐ Practice starred</button>` : ''}
+      <button class="big mt" onclick="go('deck',{deckId:'${d.id}'})">Back to deck</button></div>`;
+    return;
+  }
+  const c = card(s.order[s.i]);
+  let h = `<p class="center muted">Question ${s.i + 1} of ${s.order.length} · Score ${s.score}</p>
+    <div class="panel center">
+      <button class="primary big" onclick="speakCard('${c.id}','term')">🔊 Play the word</button>
+      <div class="row mt"><button class="grow" onclick="speak(card('${c.id}').term,true)">🐢 Slow</button>
+        <button class="grow" onclick="state.showWord=!state.showWord;render()">${s.showWord ? '🙈 Hide word' : '👀 Show word'}</button></div>
+      ${s.showWord || s.answered ? `<div class="term">${esc(c.term)}</div>` : ''}
+    </div>
+    <p><b>Which definition matches?</b> <span class="muted">Tap 🔊 to hear an answer.</span></p>`;
+  s.choices.forEach((id, n) => {
+    const x = card(id);
+    let cls = '';
+    if (s.answered) { if (id === c.id) cls = 'right'; else if (id === s.answered) cls = 'wrong'; }
+    h += `<div class="choice"><button class="icon" aria-label="Hear answer ${n + 1}" onclick="speakCard('${id}','def')">🔊</button>
+      <button class="ans ${cls}" ${s.answered ? 'disabled style="opacity:1"' : ''} onclick="answer('${id}')">${esc(x.def)}</button></div>`;
+  });
+  if (s.answered) {
+    const ok = s.answered === c.id;
+    h += `<div class="msg ${ok ? 'good' : 'try'}">${ok ? '✅ Correct!' : `Not quite. The green one matches “${esc(c.term)}.” It's starred ⭐ for practice.`}</div>
+      <button class="primary big" onclick="state.i++;state.i<state.order.length?newQuestion():render()">${s.i < s.order.length - 1 ? 'Next →' : 'See my score'}</button>`;
+  }
+  $('app').innerHTML = h;
+}
+function answer(id) {
+  const s = state, c = card(s.order[s.i]);
+  if (s.answered) return;
+  s.answered = id;
+  if (id === c.id) s.score++; else { c.star = true; s.missed++; save(); }
+  hush(); render();
+}
+
+/* ---------- Settings ---------- */
+function vSettings() {
+  $('title').textContent = 'Settings';
+  const st = DB.settings, cur = pickVoice();
+  $('app').innerHTML = `<div class="panel">
+    <label for="voice">Reading voice</label>
+    <select id="voice" onchange="DB.settings.voiceURI=this.value;save()">
+      ${voices.map(v => `<option value="${esc(v.voiceURI)}" ${cur && v.voiceURI === cur.voiceURI ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('') || '<option>Default voice</option>'}
+    </select>
+    <label for="rate">Reading speed: <span id="rateVal">${st.rate.toFixed(1)}</span></label>
+    <input id="rate" type="range" min="0.5" max="1.3" step="0.1" value="${st.rate}" style="padding:0"
+      oninput="DB.settings.rate=parseFloat(this.value);$('rateVal').textContent=DB.settings.rate.toFixed(1);save()">
+    <button class="mt" onclick="speak('Photosynthesis is how plants make food from sunlight.')">🔊 Test the voice</button>
+    <label class="toggle"><input type="checkbox" ${st.easy ? 'checked' : ''} onchange="DB.settings.easy=this.checked;save();render()"> Bigger, easier-to-read text</label>
+    <label class="toggle"><input type="checkbox" ${st.autoRead ? 'checked' : ''} onchange="DB.settings.autoRead=this.checked;save()"> Read cards aloud when I flip them</label>
+  </div>
+  <div class="panel"><b>Microphone check</b>
+    <p class="muted">Tap the button and say “photosynthesis.”</p>
+    <button id="micTest" onclick="micTest()">🎤 Test my microphone</button><div id="micOut"></div></div>
+  <div class="panel"><b>Saving</b><p class="muted">Decks are saved in this browser on this device. To move a deck to another device or keep a backup, use 📤 Export on the deck, then 📥 Import on the other device.</p></div>`;
+}
+function micTest() {
+  const out = $('micOut'); out.innerHTML = `<div class="msg info">Listening…</div>`;
+  listen({
+    onResult: a => out.innerHTML = `<div class="msg good">It works! I heard: “${esc(a[0])}”</div>`,
+    onNothing: () => out.innerHTML = `<div class="msg try">I didn't hear anything. Try again a little louder.</div>`,
+    onError: code => out.innerHTML = `<div class="msg info">${(code === 'not-allowed' || code === 'service-not-allowed') ? MIC_HELP : code === 'unsupported' ? 'This browser can\'t check speech. Try Safari or Chrome.' : 'Error: ' + esc(code)}</div>`
+  });
+}
+
+/* ---------- Export / import ---------- */
+function exportDeck() {
+  const d = deck();
+  const blob = new Blob([JSON.stringify({ app: 'say-it-flashcards', version: 1, deck: d }, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = (d.subject + ' - ' + d.name).replace(/[^\w\- ]+/g, '').trim() + '.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+$('importFile').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const data = JSON.parse(r.result), d = data.deck;
+      if (!d || !Array.isArray(d.cards)) throw 0;
+      const nd = { id: uid(), name: String(d.name || 'Imported deck'), subject: String(d.subject || 'Other'),
+        cards: d.cards.filter(c => c && c.term).map(c => ({ id: uid(), term: String(c.term), def: String(c.def || ''), star: !!c.star, created: c.created || Date.now() })) };
+      DB.decks.push(nd); save(); go('deck', { deckId: nd.id });
+    } catch (_) { alert('That file isn\'t a Say It! deck.'); }
+  };
+  r.readAsText(f); e.target.value = '';
+});
+
+/* ---------- Keyboard shortcuts (MacBooks / iPad keyboards) ---------- */
+document.addEventListener('keydown', e => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if (typing) return;
+  if (view === 'study') {
+    if (e.key === ' ') { e.preventDefault(); flipCard(); }
+    else if (e.key === 'ArrowRight') moveCard(1);
+    else if (e.key === 'ArrowLeft') moveCard(-1);
+  } else if (view === 'create' && state.step === 2 && e.key === 'Enter') { e.preventDefault(); toStep3(); }
+  else if (view === 'create' && state.step === 3 && e.key === ' ' && !state.status) { e.preventDefault(); sayIt(); }
+  else if (view === 'quiz' && state.choices && state.i < state.order.length) {
+    const n = parseInt(e.key, 10);
+    if (!state.answered && n >= 1 && n <= state.choices.length) answer(state.choices[n - 1]);
+    else if (state.answered && e.key === 'Enter') { e.preventDefault(); state.i++; state.i < state.order.length ? newQuestion() : render(); }
+  }
+});
+
+load(); render();
+</script>
+</body>
+</html>
