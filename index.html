@@ -309,6 +309,7 @@ function recordClip(maxMs) {
     const t = setTimeout(() => { if (r.state === 'recording') r.stop(); }, maxMs);
   }));
 }
+function errCode(e) { return e ? [e.name, e.message].filter(Boolean).join(': ') : 'unknown'; }
 function playClip(url, then) {
   if (!url) return;
   hush();
@@ -473,8 +474,8 @@ function vCreate() {
       : `<div class="msg try">Close! I heard: “${esc(s.heard)}”. Listen again and try one more time.</div>`;
     else if (st === 'nothing') msg = `<div class="msg try">I didn't hear anything. Tap the mic and say the word.</div>`;
     else if (out) msg = `<div class="msg info">${rec ? '' : `I heard: “${esc(s.heard)}”. `}That's a tricky one! You can hear it again and try, or move on. If you move on, it gets a ⭐ so you can practice it later.</div>`;
-    else if (st === 'blocked') msg = `<div class="msg info">${MIC_HELP}</div>`;
-    else if (st === 'norec') msg = `<div class="msg info">This browser can't record. You can skip this step for now.</div>`;
+    else if (st === 'blocked') msg = `<div class="msg info">${MIC_HELP}<br><small>Code: ${esc(s.errCode || '')}</small></div>`;
+    else if (st === 'norec') msg = `<div class="msg info">This browser can't record. You can skip this step for now.<br><small>Code: ${esc(s.errCode || '')}</small></div>`;
 
     if (st === 'good') actions = `<button class="primary big" onclick="toStep4(false)">Flip the card →</button>`;
     else if (out) actions = `<button class="primary big" onclick="Object.assign(state,{tries:0,status:'',rec:'idle'});render();speak(state.term)">🔊 Hear it again</button>
@@ -530,6 +531,7 @@ function recordIt() {
     if (state !== tok) return;
     state.rec = 'idle';
     state.status = (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) ? 'blocked' : 'norec';
+    state.errCode = errCode(e);
     render();
   });
 }
@@ -794,7 +796,7 @@ function recordTest() {
     out.innerHTML = `<div class="msg good">The microphone works! Students will record themselves and compare.</div><button onclick="playClip('${url}')">▶️ Play my recording</button>`;
     playClip(url); releaseMic();
   }).catch(e => {
-    out.innerHTML = `<div class="msg info">${e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? MIC_HELP : 'This browser can\'t record audio.'}</div>`;
+    out.innerHTML = `<div class="msg info">${e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? MIC_HELP : 'This browser can\'t record audio.'}<br><small>Code: ${esc(errCode(e))} · ${esc(location.protocol + '//' + location.host)}</small></div>`;
   });
 }
 
