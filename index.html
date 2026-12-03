@@ -104,11 +104,13 @@ hr{border:none;border-top:2px solid var(--steel);margin:20px 0}
 <header>
   <button class="icon" id="backBtn" onclick="goBack()" aria-label="Back">←</button>
   <h1 id="title">Say It! Flashcards</h1>
+  <span id="sync" style="font-size:.7em;white-space:nowrap" aria-live="polite"></span>
   <button class="icon" onclick="go('settings')" aria-label="Settings">⚙️</button>
 </header>
 <main id="app"></main>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 
+<script src="firebase-bundle.js" defer></script>
 <script>
 /* ---------- Storage ---------- */
 const KEY = 'sayit-flashcards-v1';
@@ -120,7 +122,93 @@ function load() {
     if (s) { const d = JSON.parse(s); DB.decks = d.decks || []; Object.assign(DB.settings, d.settings || {}); }
   } catch (e) { memOnly = true; }
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { memOnly = true; } }
+function saveLocal() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { memOnly = true; } }
+// Pass the deck that changed so syncing knows which copy is newest
+function save(changedDeck) {
+  if (changedDeck) changedDeck.updatedAt = Date.now();
+  saveLocal(); queueCloud();
+}
+
+/* ---------- Cloud saving (Google sign-in + Firebase) ---------- */
+let user = null, cloudReady = false, syncState = 'off', cloudTimer = null;
+const SAFE_RERENDER = ['home', 'deck', 'settings'];
+function setSync(s) {
+  syncState = s;
+  const el = $('sync'); if (!el) return;
+  el.textContent = { saving: '☁️ Saving…', saved: '☁️ Saved', error: '⚠️ Not saved', off: '' }[s] || '';
+}
+function queueCloud() {
+  if (!user || !cloudReady || !window.FB) return;
+  setSync('saving'); clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(pushCloud, 700);
+}
+async function pushCloud() {
+  if (!user || !cloudReady) return;
+  const t0 = Date.now(), decks = {};
+  DB.decks.forEach(d => decks[d.id] = d);
+  try {
+    await FB.set('users/' + user.uid, { decks, settings: DB.settings, email: user.email || '', updatedAt: t0 });
+    DB.lastSync = t0; saveLocal(); setSync('saved');
+  } catch (e) { console.warn(e); setSync('error'); }
+}
+function normalizeDecks(obj) {
+  return Object.values(obj || {}).filter(d => d && d.id).map(d => ({
+    ...d, cards: (Array.isArray(d.cards) ? d.cards : Object.values(d.cards || {})).filter(Boolean).sort((a, b) => (a.created || 0) - (b.created || 0))
+  }));
+}
+async function syncFromCloud() {
+  if (!user) return;
+  let val;
+  try { val = await FB.get('users/' + user.uid); }
+  catch (e) { console.warn(e); setSync('error'); cloudError = e.code || e.message; if (SAFE_RERENDER.includes(view)) render(); return; }
+  cloudError = '';
+  const cloud = normalizeDecks(val && val.decks), byId = {};
+  cloud.forEach(d => byId[d.id] = d);
+  if (DB.owner && DB.owner !== user.uid) DB.decks = [];          // someone else's decks on a shared device
+  const merged = [];
+  DB.decks.forEach(local => {
+    const c = byId[local.id];
+    if (c) { merged.push((local.updatedAt || 0) > (c.updatedAt || 0) ? local : c); delete byId[local.id]; }
+    else if (!DB.owner || (local.updatedAt || 0) > (DB.lastSync || 0)) merged.push(local); // new here, not deleted elsewhere
+  });
+  Object.values(byId).forEach(d => merged.push(d));
+  DB.decks = merged;
+  if (val && val.settings && DB.owner === user.uid) Object.assign(DB.settings, val.settings);
+  DB.owner = user.uid;
+  cloudReady = true; saveLocal(); pushCloud();
+  if (SAFE_RERENDER.includes(view)) render();
+}
+let cloudError = '', signInError = '';
+async function signIn() {
+  signInError = '';
+  try { await FB.signIn(); }
+  catch (e) {
+    signInError = e.code === 'auth/unauthorized-domain' ? 'This website isn\'t approved for sign-in yet. Ask your teacher.'
+      : (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') ? '' : 'Sign-in didn\'t work. Try again.';
+    render();
+  }
+}
+async function signOutNow() {
+  if (!confirm('Sign out? Your decks will be removed from this device, but they stay saved in your account.')) return;
+  clearTimeout(cloudTimer);
+  if (syncState === 'saving') await pushCloud();
+  await FB.signOut();
+  DB.decks = []; delete DB.owner; DB.lastSync = 0; saveLocal();
+  go('home');
+}
+function startCloud() {
+  if (!window.FB) return;
+  FB.onAuth(async u => {
+    user = u; cloudReady = false;
+    if (u) { setSync('saving'); await syncFromCloud(); }
+    else setSync('off');
+    if (SAFE_RERENDER.includes(view)) render();
+  });
+}
+window.addEventListener('fb-ready', startCloud);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && user && cloudReady && SAFE_RERENDER.includes(view)) syncFromCloud();
+});
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = id => document.getElementById(id);
@@ -215,7 +303,7 @@ const themeStyle = (d, saveInk) => saveInk ? 'background:#ffffff;color:#1b1f1d' 
 function swatchesHTML(cur, fn) {
   return `<div class="swatches">${THEMES.map(t => `<button class="sw ${cur === t.id ? 'on' : ''}" style="background:${t.bg};color:${t.fg}" aria-label="${t.name}" title="${t.name}" onclick="${fn}('${t.id}')">Aa</button>`).join('')}</div>`;
 }
-function setTheme(id) { const d = deck(); if (!d) return; d.theme = id; save(); render(); speak(themeOf(d).name); }
+function setTheme(id) { const d = deck(); if (!d) return; d.theme = id; save(d); render(); speak(themeOf(d).name); }
 
 /* ---------- Router ---------- */
 let view = 'home', state = {};
@@ -237,7 +325,13 @@ function vHome() {
   $('title').textContent = 'Say It! Flashcards';
   const bySub = {};
   DB.decks.forEach(d => (bySub[d.subject || 'Other'] ??= []).push(d));
-  let h = `<button class="primary big" onclick="go('newDeck')">＋ New deck</button>`;
+  let h = '';
+  if (window.FB && !user) h += `<div class="panel"><b>☁️ Save your decks to your account</b>
+      <p class="muted" style="margin:6px 0 12px">Sign in with your school Google account so your decks follow you to any iPad or computer.</p>
+      <button class="primary" onclick="signIn()">Sign in with Google</button>
+      ${signInError ? `<div class="msg try">${esc(signInError)}</div>` : ''}</div>`;
+  if (user) h += `<p class="muted" style="margin-top:0">☁️ Signed in as ${esc(user.displayName || user.email)}${cloudError ? ' · <b>Can\'t reach your account right now. Decks are saved on this device.</b>' : ''}</p>`;
+  h += `<button class="primary big" onclick="go('newDeck')">＋ New deck</button>`;
   if (memOnly) h += `<div class="msg try">This browser can't save right now. Use 📤 Export to keep your decks.</div>`;
   if (!DB.decks.length) h += `<div class="panel mt center"><p>No decks yet.</p><p class="muted">Make a deck for each class, like “Biology – Cells.”</p></div>`;
   Object.keys(bySub).sort().forEach(s => {
@@ -271,7 +365,7 @@ function createDeck() {
   const name = $('dname').value.trim(), subject = $('dsub').value.trim() || 'Other';
   if (!name) { $('dname').focus(); return; }
   const d = { id: uid(), name, subject, cards: [], theme: state.theme || 'mint' };
-  DB.decks.push(d); save();
+  DB.decks.push(d); save(d);
   go('create', { deckId: d.id, step: 1, term: '' });
 }
 
@@ -303,7 +397,7 @@ function vDeck() {
   $('app').innerHTML = h;
 }
 function speakCard(id, side) { const c = card(id); if (c) speak(side === 'term' ? c.term : c.def); }
-function toggleStar(id) { const c = card(id); if (!c) return; c.star = !c.star; save(); render(); }
+function toggleStar(id) { const c = card(id); if (!c) return; c.star = !c.star; save(deck()); render(); }
 function deleteDeck() {
   const d = deck(); if (!d || !confirm(`Delete “${d.name}” and all its cards?`)) return;
   DB.decks = DB.decks.filter(x => x.id !== d.id); save(); go('home');
@@ -428,7 +522,7 @@ function saveCard() {
   const def = $('def').value.trim();
   if (!def) { $('defMsg').innerHTML = `<div class="msg try">Add what the word means first.</div>`; $('def').focus(); return; }
   deck().cards.push({ id: uid(), term: state.term, def, star: !!state.star, created: Date.now() });
-  save(); state.step = 5; render();
+  save(deck()); state.step = 5; render();
 }
 
 /* ---------- Edit a card ---------- */
@@ -449,11 +543,11 @@ function vEdit() {
 function saveEdit() {
   const c = card(state.cardId), t = $('eterm').value.trim(), d = $('edef').value.trim();
   if (!t || !d) { $('defMsg').innerHTML = `<div class="msg try">The word and definition can't be empty.</div>`; return; }
-  c.term = t; c.def = d; save(); go('deck', { deckId: state.deckId });
+  c.term = t; c.def = d; save(deck()); go('deck', { deckId: state.deckId });
 }
 function deleteCard() {
   if (!confirm('Delete this card?')) return;
-  const d = deck(); d.cards = d.cards.filter(c => c.id !== state.cardId); save(); go('deck', { deckId: d.id });
+  const d = deck(); d.cards = d.cards.filter(c => c.id !== state.cardId); save(d); go('deck', { deckId: d.id });
 }
 
 /* ---------- Study (flip cards) ---------- */
@@ -541,7 +635,7 @@ function answer(id) {
   const s = state, c = card(s.order[s.i]);
   if (s.answered) return;
   s.answered = id;
-  if (id === c.id) s.score++; else { c.star = true; s.missed++; save(); }
+  if (id === c.id) s.score++; else { c.star = true; s.missed++; save(deck()); }
   hush(); render();
 }
 
@@ -604,7 +698,11 @@ function vSettings() {
   <div class="panel"><b>Microphone check</b>
     <p class="muted">Tap the button and say “photosynthesis.”</p>
     <button id="micTest" onclick="micTest()">🎤 Test my microphone</button><div id="micOut"></div></div>
-  <div class="panel"><b>Saving</b><p class="muted">Decks are saved in this browser on this device. To move a deck to another device or keep a backup, use 📤 Export on the deck, then 📥 Import on the other device.</p></div>`;
+  <div class="panel"><b>Saving</b>
+    ${user ? `<p>☁️ Signed in as <b>${esc(user.email || user.displayName)}</b>. Your decks save to your account automatically.</p><button onclick="signOutNow()">Sign out</button>`
+      : window.FB ? `<p class="muted">Decks are only saved on this device. Sign in to save them to your account.</p><button class="primary" onclick="signIn()">Sign in with Google</button>`
+      : `<p class="muted">Decks are saved in this browser on this device.</p>`}
+    <p class="muted">You can also use 📤 Export on a deck to keep a backup file.</p></div>`;
 }
 function micTest() {
   const out = $('micOut'); out.innerHTML = `<div class="msg info">Listening…</div>`;
@@ -634,7 +732,7 @@ $('importFile').addEventListener('change', e => {
       if (!d || !Array.isArray(d.cards)) throw 0;
       const nd = { id: uid(), name: String(d.name || 'Imported deck'), subject: String(d.subject || 'Other'), theme: THEMES.some(t => t.id === d.theme) ? d.theme : 'mint',
         cards: d.cards.filter(c => c && c.term).map(c => ({ id: uid(), term: String(c.term), def: String(c.def || ''), star: !!c.star, created: c.created || Date.now() })) };
-      DB.decks.push(nd); save(); go('deck', { deckId: nd.id });
+      DB.decks.push(nd); save(nd); go('deck', { deckId: nd.id });
     } catch (_) { alert('That file isn\'t a Say It! deck.'); }
   };
   r.readAsText(f); e.target.value = '';
