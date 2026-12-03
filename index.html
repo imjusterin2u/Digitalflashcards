@@ -267,6 +267,39 @@ function listen({ onResult, onError, onNothing }) {
   activeRec = r;
   try { r.start(); } catch (e) { finish(); onError('start'); }
 }
+// Keeps listening through short pauses (so "cell ... wall" is heard as one answer).
+// Stops after a stretch of silence, after maxMs, when onUpdate returns true, or when the student taps again.
+function listenLong({ silenceMs = 1800, maxMs = 10000, onUpdate, onDone, onError, onNothing }) {
+  if (!SR) { onError('unsupported'); return; }
+  hush();
+  let r; try { r = new SR(); } catch (e) { onError('unsupported'); return; }
+  r.lang = 'en-US'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 3;
+  let done = false, full = '', alts = [], silT = null;
+  const finish = (how, code) => {
+    if (done) return; done = true;
+    clearTimeout(silT); clearTimeout(maxT); activeRec = null;
+    try { r.stop(); } catch (_) {}
+    if (how === 'error') return onError(code);
+    if (!full) return onNothing();
+    onDone(full, alts.length ? alts : [full]);
+  };
+  r.onresult = e => {
+    if (done) return;
+    const parts = [];
+    for (let i = 0; i < e.results.length; i++) parts.push(e.results[i][0].transcript.trim());
+    full = parts.join(' ').replace(/\s+/g, ' ').trim();
+    const before = parts.slice(0, -1).join(' '), last = e.results[e.results.length - 1];
+    alts = [full];
+    for (let k = 1; k < last.length; k++) alts.push((before + ' ' + last[k].transcript).trim());
+    if (onUpdate && onUpdate(full, alts)) return finish('ok');
+    clearTimeout(silT); silT = setTimeout(() => finish('ok'), silenceMs);
+  };
+  r.onerror = e => { if (done) return; (e.error === 'no-speech' || e.error === 'aborted') ? finish('ok') : finish('error', e.error); };
+  r.onend = () => finish('ok');
+  const maxT = setTimeout(() => finish('ok'), maxMs);
+  activeRec = { abort: () => finish('ok') };
+  try { r.start(); } catch (e) { finish('error', 'start'); }
+}
 function stopListening() { if (activeRec) { try { activeRec.abort(); } catch (_) {} activeRec = null; } }
 
 const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
@@ -500,7 +533,8 @@ function vCreate() {
       ${inFrame ? '' : `<button class="big mt" onclick="Object.assign(state,{mode:'record',status:'',rec:'idle'});render()">🎙️ Record &amp; compare instead</button>`}
       <div class="tries mt" aria-label="Tries used">${tries}</div>`;
     else if (!rec) actions = `<button class="mic ${s.listening ? 'listening' : ''}" aria-label="Say the word" onclick="sayIt()">🎤</button>
-      <p class="center muted">${s.listening ? 'Listening… say the word now.' : 'Tap the mic, then say the word.'}</p><div class="tries" aria-label="Tries used">${tries}</div>`;
+      <p class="center muted">${s.listening ? 'Listening… say the whole word. Tap the mic when you\'re done.' : 'Tap the mic, then say the word.'}</p>
+      ${s.listening ? '<p id="liveHeard" class="center" style="font-weight:600;min-height:1.5em"></p>' : ''}<div class="tries" aria-label="Tries used">${tries}</div>`;
     else if (s.rec === 'done') actions = `<p class="center"><b>Listen and compare.</b> Do you sound like the computer?</p>
       <button class="primary big" onclick="compareClip()">▶️ Play me, then the computer</button>
       <div class="row mt"><button class="grow" onclick="playClip(state.clipURL)">▶️ Just me</button><button class="grow" onclick="speak(state.term)">🔊 Just the computer</button></div>
@@ -609,11 +643,16 @@ function sayIt() {
     }).catch(() => {});
   }
   const stopRec = () => setTimeout(() => { if (recorder && recorder.state === 'recording') recorder.stop(); }, 250);
-  listen({
-    onResult: alts => {
+  listenLong({
+    silenceMs: 1800, maxMs: 10000,
+    onUpdate: (text, alts) => {
+      const el = $('liveHeard'); if (el) el.textContent = 'Hearing: “' + text + '”';
+      return matches(state.term, alts);   // stop right away once the word is recognized
+    },
+    onDone: (text, alts) => {
       stopRec();
       if (state !== tok) return;
-      state.listening = false; state.heard = alts[0] || '';
+      state.listening = false; state.heard = text;
       if (matches(state.term, alts)) state.status = 'good';
       else { state.tries++; state.status = state.tries >= 3 ? 'out' : 'retry'; }
       render();
@@ -641,11 +680,12 @@ function dictate(fieldId, btnId) {
   btn.textContent = '⏹ Listening… tap to stop';
   const tok = state;
   const reset = () => { const b = $(btnId); if (b) b.textContent = '🎤 Talk to type'; };
-  listen({
-    onResult: alts => {
+  listenLong({
+    silenceMs: 2500, maxMs: 45000,
+    onDone: text => {
       reset(); if (state !== tok) return;
       const f = $(fieldId); if (!f) return;
-      let add = alts[0] || '';
+      let add = text || '';
       if (!f.value.trim()) add = add.charAt(0).toUpperCase() + add.slice(1);
       f.value = (f.value.trim() ? f.value.trim() + ' ' : '') + add;
       f.dispatchEvent(new Event('input'));
