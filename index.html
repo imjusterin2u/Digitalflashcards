@@ -552,7 +552,13 @@ function sayIt() {
       else { state.tries++; state.status = state.tries >= 3 ? 'out' : 'retry'; }
       render();
     },
-    onNothing: () => { if (state !== tok) return; state.listening = false; state.status = 'nothing'; render(); },
+    onNothing: () => {
+      if (state !== tok) return; state.listening = false;
+      state.silent = (state.silent || 0) + 1;
+      if (state.silent >= 2) { srBroken = true; Object.assign(state, { mode: 'record', rec: 'idle', status: '' }); }
+      else state.status = 'nothing';
+      render();
+    },
     onError: code => {
       if (state !== tok) return; state.listening = false;
       srBroken = true; Object.assign(state, { mode: 'record', rec: 'idle', status: '' });
