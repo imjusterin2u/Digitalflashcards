@@ -107,6 +107,11 @@ hr{border:none;border-top:2px solid var(--steel);margin:20px 0}
   <span id="sync" style="font-size:.7em;white-space:nowrap" aria-live="polite"></span>
   <button class="icon" onclick="go('settings')" aria-label="Settings">⚙️</button>
 </header>
+<div id="frameNote" hidden style="background:#fff6e0;color:#6b4200;padding:12px 16px;text-align:center;font-weight:600">
+  🎤 The microphone and sign-in only work when this app has its own tab.
+  <a id="ownTab" href="https://imjusterin2u.github.io/Digitalflashcards/" target="_blank" rel="noopener"
+     style="display:inline-block;margin:6px 0 0 8px;background:#046A38;color:#fff;padding:10px 16px;border-radius:12px;text-decoration:none">Open in its own tab ↗</a>
+</div>
 <main id="app"></main>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 
@@ -842,6 +847,12 @@ document.addEventListener('keydown', e => {
   }
 });
 
+let inFrame = false;
+try { inFrame = window.self !== window.top; } catch (_) { inFrame = true; }
+if (inFrame) {
+  $('frameNote').hidden = false;
+  if (/^https?:/.test(location.protocol) && !/googleusercontent|script\.google/.test(location.host)) $('ownTab').href = location.href;
+}
 load(); render();
 </script>
 </body>
