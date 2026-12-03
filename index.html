@@ -505,11 +505,15 @@ function vCreate() {
       <button class="primary big" onclick="compareClip()">▶️ Play me, then the computer</button>
       <div class="row mt"><button class="grow" onclick="playClip(state.clipURL)">▶️ Just me</button><button class="grow" onclick="speak(state.term)">🔊 Just the computer</button></div>
       <div class="row mt"><button class="grow primary" onclick="state.status='good';render()">✅ Sounds right</button><button class="grow" onclick="recTryAgain()">🔁 Try again</button></div>
+      <button class="big mt" onclick="Object.assign(state,{mode:'keyboard',status:''});render()">⌨️🎤 Let the computer check me</button>
       <div class="tries mt" aria-label="Tries used">${tries}</div>`;
     else actions = `<button class="mic ${s.rec === 'recording' ? 'listening' : ''}" aria-label="Record yourself" onclick="recordIt()">🎤</button>
       <p class="center muted">${s.rec === 'recording' ? 'Recording… say the word, then tap to stop.' : 'Tap the mic and say the word. Then you\'ll hear yourself and compare.'}</p><div class="tries" aria-label="Tries used">${tries}</div>`;
+    const hearMe = (s.mode === 'speech' && s.clipURL && !s.listening && ['good', 'retry', 'out'].includes(st))
+      ? `<p class="center" style="margin-bottom:6px"><b>Hear yourself:</b></p><div class="row" style="margin-bottom:12px">
+          <button class="grow" onclick="compareClip()">▶️ Me, then the computer</button><button class="grow" onclick="playClip(state.clipURL)">▶️ Just me</button></div>` : '';
     h = `<div class="panel">${stepsBar(3)}<div class="steptitle">Step 3 of 4 · Say it</div>
-      <div class="term">${esc(s.term)}</div>${st === 'good' ? '' : hearRow()}${msg}${actions}</div>`;
+      <div class="term">${esc(s.term)}</div>${st === 'good' ? '' : hearRow()}${msg}${hearMe}${actions}</div>`;
     $('app').innerHTML = h; bindSayBox(); return;
   }
   if (s.step === 4) {
@@ -537,7 +541,7 @@ function toStep2() {
   Object.assign(state, { term: t, err: '', step: 2 }); render(); speak(t);
 }
 const KEYBOARD_TIP = `<div class="msg info">💡 Want to talk instead of type? Tap the box, then tap the 🎤 on your keyboard.</div>`;
-function toStep3() { Object.assign(state, { step: 3, tries: 0, status: '', heard: '', listening: false, mode: srBroken ? 'keyboard' : 'speech', rec: 'idle', said: '', typed: 0 }); render(); }
+function toStep3() { Object.assign(state, { step: 3, tries: 0, status: '', heard: '', listening: false, mode: srBroken ? fallbackMode() : 'speech', rec: 'idle', said: '', typed: 0 }); render(); }
 function recordIt() {
   if (state.rec === 'recording') { if (recorder) recorder.stop(); return; }
   const tok = state; hush();
@@ -588,12 +592,26 @@ function recTryAgain() {
   render(); speak(state.term);
 }
 function toStep4(star) { stopListening(); Object.assign(state, { step: 4, star: !!star, listening: false }); render(); }
+// Inside the Google Arcade the page can't record, so use keyboard dictation; elsewhere record & compare
+function fallbackMode() { return inFrame ? 'keyboard' : 'record'; }
+const canRecord = () => !inFrame && !!(navigator.mediaDevices && window.MediaRecorder);
 function sayIt() {
-  if (state.listening) { stopListening(); return; }
+  if (state.listening) { stopListening(); if (recorder) recorder.stop(); return; }
   const tok = state;
   state.listening = true; state.status = ''; render();
+  // Record at the same time so the student can hear themselves afterward
+  if (canRecord()) {
+    recordClip(9000).then(blob => {
+      if (state !== tok) return;
+      if (state.clipURL) URL.revokeObjectURL(state.clipURL);
+      state.clipURL = URL.createObjectURL(blob);
+      if (!state.listening) render();
+    }).catch(() => {});
+  }
+  const stopRec = () => setTimeout(() => { if (recorder && recorder.state === 'recording') recorder.stop(); }, 250);
   listen({
     onResult: alts => {
+      stopRec();
       if (state !== tok) return;
       state.listening = false; state.heard = alts[0] || '';
       if (matches(state.term, alts)) state.status = 'good';
@@ -601,15 +619,17 @@ function sayIt() {
       render();
     },
     onNothing: () => {
+      stopRec();
       if (state !== tok) return; state.listening = false;
       state.silent = (state.silent || 0) + 1;
-      if (state.silent >= 2) { srBroken = true; Object.assign(state, { mode: 'keyboard', rec: 'idle', status: '' }); }
+      if (state.silent >= 2) { srBroken = true; Object.assign(state, { mode: fallbackMode(), rec: 'idle', status: '' }); }
       else state.status = 'nothing';
       render();
     },
     onError: code => {
+      stopRec();
       if (state !== tok) return; state.listening = false;
-      srBroken = true; Object.assign(state, { mode: 'keyboard', rec: 'idle', status: '' });
+      srBroken = true; Object.assign(state, { mode: fallbackMode(), rec: 'idle', status: '' });
       render();
     }
   });
