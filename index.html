@@ -68,6 +68,36 @@ hr{border:none;border-top:2px solid var(--steel);margin:20px 0}
 .danger{border-color:#c62828;color:#c62828}
 .toggle{display:flex;align-items:center;gap:12px;margin:12px 0;font-weight:600}
 .toggle input{width:28px;height:28px}
+.flip .side,.flip .muted{color:inherit;opacity:.75}
+.swatches{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+.sw{width:64px;height:48px;min-height:0;padding:0;border:3px solid #fff;box-shadow:0 0 0 2px var(--steel);font-weight:800}
+.sw.on{box-shadow:0 0 0 4px var(--emerald)}
+.seg{display:flex;gap:10px;flex-wrap:wrap}
+.seg button{flex:1;min-width:200px;text-align:left}
+.seg button.on{background:var(--emerald);color:#fff}
+/* Print & cut */
+.sheets{zoom:.55}
+.sheet{background:#fff;width:8.5in;min-height:11in;padding:.5in;margin:0 auto 24px;box-shadow:0 2px 12px rgba(0,0,0,.15);break-after:page;page-break-after:always}
+.sheet:last-child{break-after:auto;page-break-after:auto}
+.pc{width:3.5in;height:2.4in;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:.2in;overflow:hidden;border:1px dashed #888;position:relative;-webkit-print-color-adjust:exact;print-color-adjust:exact;word-break:break-word;letter-spacing:normal}
+.pc.empty{visibility:hidden}
+.pc .pt{font-size:26pt;font-weight:700;line-height:1.15}
+.pc .pt.s{font-size:19pt}.pc .pt.xs{font-size:15pt}
+.pc .pd{font-size:14pt;line-height:1.3}
+.pc .pd.s{font-size:11.5pt}.pc .pd.xs{font-size:9.5pt}
+.pc .tag{position:absolute;bottom:.08in;left:.12in;right:.12in;font-size:7pt;opacity:.7;text-align:left}
+.foldrow{display:flex;justify-content:center;margin-bottom:.1in}
+.foldrow .pc:first-child{border-right:2px dotted #444}
+.grid2{display:grid;grid-template-columns:3.5in 3.5in;justify-content:center}
+.sheetlabel{font-size:10pt;color:#666;text-align:center;margin-bottom:.1in}
+@media print{
+  @page{size:letter;margin:.5in}
+  header,.noprint{display:none!important}
+  body{background:#fff}
+  main{padding:0;max-width:none}
+  .sheets{zoom:1}
+  .sheet{margin:0;box-shadow:none;width:auto;min-height:0;padding:0}
+}
 </style>
 </head>
 <body>
@@ -164,19 +194,42 @@ const MIC_HELP = `<b>The microphone or dictation is turned off.</b><br>
   <b>Mac (Safari):</b> Safari menu → Settings for This Website → Microphone → Allow, and System Settings → Keyboard → turn on Dictation.<br>
   Then reload this page.`;
 
+/* ---------- Card styles ---------- */
+const THEMES = [
+  { id: 'classic', name: 'Classic', bg: '#ffffff', fg: '#1b1f1d' },
+  { id: 'mint', name: 'Mint', bg: '#e9f5dc', fg: '#1b1f1d' },
+  { id: 'hm', name: 'Pioneer Green', bg: 'linear-gradient(135deg,#046A38,#0DB14B)', fg: '#ffffff' },
+  { id: 'sky', name: 'Sky', bg: 'linear-gradient(135deg,#d7ecff,#9cc4ff)', fg: '#10233f' },
+  { id: 'sunset', name: 'Sunset', bg: 'linear-gradient(135deg,#ffe0a8,#ffa8a8)', fg: '#3b1a10' },
+  { id: 'grape', name: 'Cotton Candy', bg: 'linear-gradient(135deg,#e2c6f2,#a8d4ff)', fg: '#2a1840' },
+  { id: 'fire', name: 'Fire', bg: 'linear-gradient(135deg,#e8412c,#f5a623)', fg: '#ffffff' },
+  { id: 'ocean', name: 'Deep Ocean', bg: 'linear-gradient(135deg,#0f2a3a,#2c6e8f)', fg: '#ffffff' },
+  { id: 'galaxy', name: 'Galaxy', bg: 'radial-gradient(circle at 30% 30%,#ffffff 1px,transparent 1.6px) 0 0/34px 34px,radial-gradient(circle at 70% 75%,#c4b5fd 1px,transparent 1.6px) 0 0/46px 46px,linear-gradient(135deg,#1e1b4b,#5b21b6)', fg: '#ffffff' },
+  { id: 'dots', name: 'Polka Dots', bg: 'radial-gradient(#b9c7d6 2px,transparent 2.2px) 0 0/18px 18px,#ffffff', fg: '#1b1f1d' },
+  { id: 'grid', name: 'Graph Paper', bg: 'linear-gradient(#cfe0f5 1px,transparent 1px) 0 0/18px 18px,linear-gradient(90deg,#cfe0f5 1px,transparent 1px) 0 0/18px 18px,#ffffff', fg: '#1b1f1d' },
+  { id: 'stripes', name: 'Lemon Stripes', bg: 'repeating-linear-gradient(45deg,#fff3b0 0 14px,#fffbe0 14px 28px)', fg: '#1b1f1d' },
+  { id: 'night', name: 'Midnight', bg: '#1b1f1d', fg: '#ffffff' }
+];
+const themeOf = d => THEMES.find(t => t.id === (d && d.theme)) || THEMES[1];
+const themeStyle = (d, saveInk) => saveInk ? 'background:#ffffff;color:#1b1f1d' : `background:${themeOf(d).bg};color:${themeOf(d).fg}`;
+function swatchesHTML(cur, fn) {
+  return `<div class="swatches">${THEMES.map(t => `<button class="sw ${cur === t.id ? 'on' : ''}" style="background:${t.bg};color:${t.fg}" aria-label="${t.name}" title="${t.name}" onclick="${fn}('${t.id}')">Aa</button>`).join('')}</div>`;
+}
+function setTheme(id) { const d = deck(); if (!d) return; d.theme = id; save(); render(); speak(themeOf(d).name); }
+
 /* ---------- Router ---------- */
 let view = 'home', state = {};
 function go(v, s = {}) { stopListening(); hush(); view = v; state = s; render(); window.scrollTo(0, 0); }
 function goBack() {
   if (view === 'create' && state.step > 1 && state.step < 5 && !confirm('Leave without saving this card?')) return;
-  if (['create', 'study', 'quiz', 'edit'].includes(view)) go('deck', { deckId: state.deckId }); else go('home');
+  if (['create', 'study', 'quiz', 'edit', 'print'].includes(view)) go('deck', { deckId: state.deckId }); else go('home');
 }
 const deck = () => DB.decks.find(d => d.id === state.deckId);
 const card = id => (deck() || { cards: [] }).cards.find(c => c.id === id);
 function render() {
   document.body.classList.toggle('easy', !!DB.settings.easy);
   $('backBtn').style.visibility = view === 'home' ? 'hidden' : 'visible';
-  ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings })[view]();
+  ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings, print: vPrint })[view]();
 }
 
 /* ---------- Home ---------- */
@@ -208,13 +261,16 @@ function vNewDeck() {
     <datalist id="subs">${subs.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
     <label for="dname">Deck name</label>
     <input id="dname" placeholder="Chapter 3 – Cells" autocomplete="off" onkeydown="if(event.key==='Enter')createDeck()">
+    <label>Pick your card style</label>
+    <div id="newSw">${swatchesHTML(state.theme || 'mint', 'pickNewTheme')}</div>
     <button class="primary big mt" onclick="createDeck()">Make deck</button></div>`;
   $('dsub').focus();
 }
+function pickNewTheme(id) { state.theme = id; $('newSw').innerHTML = swatchesHTML(id, 'pickNewTheme'); }
 function createDeck() {
   const name = $('dname').value.trim(), subject = $('dsub').value.trim() || 'Other';
   if (!name) { $('dname').focus(); return; }
-  const d = { id: uid(), name, subject, cards: [] };
+  const d = { id: uid(), name, subject, cards: [], theme: state.theme || 'mint' };
   DB.decks.push(d); save();
   go('create', { deckId: d.id, step: 1, term: '' });
 }
@@ -241,7 +297,9 @@ function vDeck() {
       <button class="star" aria-label="Star" onclick="toggleStar('${c.id}')">${c.star ? '⭐' : '☆'}</button>
       <button class="icon" aria-label="Edit" onclick="go('edit',{deckId:'${d.id}',cardId:'${c.id}'})">✏️</button></div>`;
   });
-  h += `</div><div class="row"><button onclick="exportDeck()">📤 Export deck</button><button class="danger" onclick="deleteDeck()">🗑 Delete deck</button></div>`;
+  h += `</div><div class="panel"><b>🎨 Card style</b> <span class="muted">${esc(themeOf(d).name)}</span>${swatchesHTML(themeOf(d).id, 'setTheme')}</div>
+    <div class="row"><button ${d.cards.length ? '' : 'disabled'} onclick="go('print',{deckId:'${d.id}',layout:'fold',starredOnly:false,saveInk:false})">🖨 Print &amp; cut</button>
+    <button onclick="exportDeck()">📤 Export deck</button><button class="danger" onclick="deleteDeck()">🗑 Delete deck</button></div>`;
   $('app').innerHTML = h;
 }
 function speakCard(id, side) { const c = card(id); if (c) speak(side === 'term' ? c.term : c.def); }
@@ -410,7 +468,7 @@ function vStudy() {
   const s = state, c = card(s.list[s.i]); if (!c) return go('deck', { deckId: s.deckId });
   $('title').textContent = s.starredOnly ? '⭐ Practice' : 'Study';
   $('app').innerHTML = `<p class="center muted">Card ${s.i + 1} of ${s.list.length}</p>
-    <div class="panel flip ${s.flipped ? 'back' : ''}" role="button" tabindex="0" onclick="flipCard()">
+    <div class="panel flip" style="${themeStyle(deck())}" role="button" tabindex="0" onclick="flipCard()">
       <div class="side">${s.flipped ? 'Definition' : 'Word'}</div>
       <div class="txt">${esc(s.flipped ? c.def : c.term)}</div>
       <div class="muted">Tap to flip</div></div>
@@ -487,6 +545,46 @@ function answer(id) {
   hush(); render();
 }
 
+/* ---------- Print & cut ---------- */
+const sizeT = t => t.length > 22 ? 'xs' : t.length > 13 ? 's' : '';
+const sizeD = t => t.length > 220 ? 'xs' : t.length > 110 ? 's' : '';
+function vPrint() {
+  const s = state, d = deck(); if (!d) return go('home');
+  $('title').textContent = 'Print & cut';
+  const cards = d.cards.filter(c => !s.starredOnly || c.star);
+  const st = themeStyle(d, s.saveInk);
+  const front = c => c ? `<div class="pc" style="${st}"><div class="pt ${sizeT(c.term)}">${esc(c.term)}</div><div class="tag">${esc(d.subject)} · ${esc(d.name)}</div></div>` : `<div class="pc empty"></div>`;
+  const back = c => c ? `<div class="pc" style="${st}"><div class="pd ${sizeD(c.def)}">${esc(c.def)}</div></div>` : `<div class="pc empty"></div>`;
+  let sheets = '';
+  if (s.layout === 'fold') {
+    for (let i = 0; i < cards.length; i += 4) {
+      sheets += `<div class="sheet">${cards.slice(i, i + 4).map(c => `<div class="foldrow">${front(c)}${back(c)}</div>`).join('')}</div>`;
+    }
+  } else {
+    for (let i = 0; i < cards.length; i += 8) {
+      const g = cards.slice(i, i + 8); while (g.length < 8) g.push(null);
+      // Backs are mirrored left-to-right so they line up when printed two-sided (flip on long edge)
+      const mirrored = [1, 0, 3, 2, 5, 4, 7, 6].map(k => g[k]);
+      sheets += `<div class="sheet"><div class="grid2">${g.map(front).join('')}</div></div>`;
+      sheets += `<div class="sheet"><div class="grid2">${mirrored.map(back).join('')}</div></div>`;
+    }
+  }
+  const pages = s.layout === 'fold' ? Math.ceil(cards.length / 4) : Math.ceil(cards.length / 8) * 2;
+  $('app').innerHTML = `<div class="noprint">
+    <div class="panel"><b>How do you want to make your cards?</b>
+      <div class="seg mt">
+        <button class="${s.layout === 'fold' ? 'on' : ''}" onclick="state.layout='fold';render()">✂️ <b>Cut &amp; fold</b><br><small>Word and definition side by side. Cut on the dashed lines, then fold on the dotted line.</small></button>
+        <button class="${s.layout === 'two' ? 'on' : ''}" onclick="state.layout='two';render()">🔁 <b>Two-sided</b><br><small>Print double-sided (flip on long edge), then cut on the dashed lines.</small></button>
+      </div>
+      ${d.cards.some(c => c.star) ? `<label class="toggle"><input type="checkbox" ${s.starredOnly ? 'checked' : ''} onchange="state.starredOnly=this.checked;render()"> Only my ⭐ starred cards</label>` : ''}
+      <label class="toggle"><input type="checkbox" ${s.saveInk ? 'checked' : ''} onchange="state.saveInk=this.checked;render()"> Save ink (white cards)</label>
+      <div class="msg info">${cards.length} card${cards.length === 1 ? '' : 's'} · ${pages} page${pages === 1 ? '' : 's'}${s.saveInk ? '' : `<br>So your card style shows up, turn on <b>Print backgrounds</b> (Safari) or <b>Background graphics</b> (Chrome) in the print window.`}</div>
+      <button class="primary big" ${cards.length ? '' : 'disabled'} onclick="window.print()">🖨 Print</button>
+    </div>
+    <p class="center muted">Preview</p></div>
+    <div class="sheets">${sheets}</div>`;
+}
+
 /* ---------- Settings ---------- */
 function vSettings() {
   $('title').textContent = 'Settings';
@@ -534,7 +632,7 @@ $('importFile').addEventListener('change', e => {
     try {
       const data = JSON.parse(r.result), d = data.deck;
       if (!d || !Array.isArray(d.cards)) throw 0;
-      const nd = { id: uid(), name: String(d.name || 'Imported deck'), subject: String(d.subject || 'Other'),
+      const nd = { id: uid(), name: String(d.name || 'Imported deck'), subject: String(d.subject || 'Other'), theme: THEMES.some(t => t.id === d.theme) ? d.theme : 'mint',
         cards: d.cards.filter(c => c && c.term).map(c => ({ id: uid(), term: String(c.term), def: String(c.def || ''), star: !!c.star, created: c.created || Date.now() })) };
       DB.decks.push(nd); save(); go('deck', { deckId: nd.id });
     } catch (_) { alert('That file isn\'t a Say It! deck.'); }
