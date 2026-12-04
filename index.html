@@ -760,14 +760,31 @@ function vDeck() {
   });
   if (!showAll) h += `<button class="big mt" onclick="state.showAll=true;render()">Show all ${n} cards ▾</button>`;
   h += `</div>`;
-  if (isTeacher()) h += `<div class="panel"><b>🔗 Share with students</b> <span class="pill">Teachers only</span>
-    ${d.shareCode ? `<p style="margin:6px 0 0">Students tap <b>Get a deck from my teacher</b> and type:</p><div class="code">${esc(d.shareCode)}</div>
-      <div class="optrow" style="margin-top:4px"><button class="primary" onclick="openProgress()">📊 How are my students doing?</button>
-      <button onclick="shareDeck()">🔄 Update the shared copy</button></div>
-      <p class="muted">After you change this deck, tap Update. Students who already copied it keep their own copy.</p>`
-    : `<p class="muted" style="margin:6px 0 10px">Get a short code students can type to copy this deck into their own collection.</p>
-      <button class="primary" onclick="shareDeck()">Get a share code</button>`}
-    ${state.shareMsg ? `<div class="msg info">${esc(state.shareMsg)}</div>` : ''}</div>`;
+  if (isTeacher()) {
+    const sh = sharesOf(d);
+    h += `<div class="panel"><b>🔗 Share with students</b> <span class="pill">Teachers only</span>`;
+    if (sh.length) {
+      h += `<p class="muted" style="margin:6px 0 4px">Students tap <b>Get a deck from my teacher</b> and type their class's code.</p>`;
+      sh.forEach(x => {
+        h += `<div class="prow"><div class="grow"><b>${esc(x.label)}</b><div class="code" style="text-align:left;font-size:1.7em;margin:2px 0">${esc(x.code)}</div></div>
+          <button class="icon" aria-label="Rename" onclick="renameClassCode('${x.code}')">✏️</button>
+          <button class="icon danger" aria-label="Turn off code" onclick="removeClassCode('${x.code}')">✕</button></div>`;
+      });
+      h += `<div class="optrow"><button class="primary" onclick="openProgress()">📊 How are my students doing?</button>
+        <button onclick="shareDeck()">🔄 Update ${sh.length === 1 ? 'the shared copy' : 'all ' + sh.length + ' classes'}</button></div>
+        <p class="muted">After you change this deck, tap Update. Students who already copied it keep their own copy.</p>
+        <details class="more"><summary>＋ Add a class code</summary>
+          <label for="classLabel">Class name</label>
+          <div class="row"><input id="classLabel" class="grow" style="width:auto" placeholder="Period 5" autocomplete="off" onkeydown="if(event.key==='Enter')addClassCode()">
+          <button class="primary" onclick="addClassCode()">Get code</button></div></details>`;
+    } else {
+      h += `<p class="muted" style="margin:6px 0 10px">Get a short code students can type to copy this deck. Make one code per class to see each class's progress separately.</p>
+        <label for="classLabel">Class name <span class="muted" style="font-weight:400">(optional)</span></label>
+        <div class="row"><input id="classLabel" class="grow" style="width:auto" placeholder="Period 2" autocomplete="off" onkeydown="if(event.key==='Enter')addClassCode()">
+        <button class="primary" onclick="addClassCode()">Get a share code</button></div>`;
+    }
+    h += `${state.shareMsg ? `<div class="msg info">${esc(state.shareMsg)}</div>` : ''}</div>`;
+  }
   h += `<details class="panel opts" ${state.optsOpen ? 'open' : ''} ontoggle="state.optsOpen=this.open"><summary>⚙️ Deck options</summary>
       <p style="margin:14px 0 0"><b>🎨 Card style</b> <span class="muted">${esc(themeOf(d).name)}</span></p>${swatchesHTML(themeOf(d).id, 'setTheme')}
       <div class="optrow"><button ${n ? '' : 'disabled'} onclick="go('print',{deckId:'${d.id}',layout:'fold',starredOnly:false,saveInk:false})">🖨 Print &amp; cut</button>
@@ -1425,30 +1442,67 @@ const techCode = t => (isTeacher() || DEBUG) && t ? `<br><small>Code: ${esc(t)}<
 // Backup files are for teachers and for students who aren't signed in (signed-in students save automatically).
 const showBackups = () => !user || isTeacher();
 const CODE_CH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-async function shareDeck() {
+// A deck can have several codes, one per class: d.shares = [{ code, label }]
+function sharesOf(d) {
+  if (!Array.isArray(d.shares)) d.shares = d.shareCode ? [{ code: d.shareCode, label: 'Main code' }] : [];
+  delete d.shareCode;
+  return d.shares;
+}
+async function newCode() {
+  for (let k = 0; k < 8; k++) {
+    const c = Array.from({ length: 6 }, () => CODE_CH[Math.floor(Math.random() * CODE_CH.length)]).join('');
+    if (!(await FB.get('shared/' + c))) return c;
+  }
+  throw new Error('Could not make a code. Try again.');
+}
+async function deckSnapshot(d) {
+  const cards = [];
+  for (const c of d.cards) {
+    const x = { term: c.term, def: c.def, created: c.created || 0 };
+    if (c.syl) x.syl = c.syl; if (c.say) x.say = c.say; if (c.ex) x.ex = c.ex; if (c.when) x.when = c.when;
+    if (c.imgId) { const im = await getImage(c.imgId); if (im) x.img = im; }
+    if (c.hand) { const hm = await getImage(c.hand); if (hm) x.handImg = hm; }
+    cards.push(x);
+  }
+  return { owner: user.uid, teacher: user.displayName || user.email, name: d.name, subject: d.subject, theme: d.theme || 'mint', cards, updatedAt: Date.now() };
+}
+function shareStatus(msg) { state.shareMsg = msg; if (view === 'deck') render(); }
+// Add a code for one class (the first one too)
+async function addClassCode() {
   const d = deck(); if (!isTeacher() || !window.FB) return;
-  state.shareMsg = 'Sharing…'; render();
+  const inp = $('classLabel'), label = (inp && inp.value.trim()) || (sharesOf(d).length ? 'Class ' + (sharesOf(d).length + 1) : 'All my classes');
+  if (sharesOf(d).some(x => x.label.toLowerCase() === label.toLowerCase())) return shareStatus('You already have a code called “' + label + '”.');
+  shareStatus('Making a code…');
   try {
-    let code = d.shareCode;
-    if (!code) {
-      for (let k = 0; k < 6 && !code; k++) {
-        const c = Array.from({ length: 6 }, () => CODE_CH[Math.floor(Math.random() * CODE_CH.length)]).join('');
-        if (!(await FB.get('shared/' + c))) code = c;
-      }
-    }
-    const cards = [];
-    for (const c of d.cards) {
-      const x = { term: c.term, def: c.def, created: c.created || 0 };
-      if (c.syl) x.syl = c.syl; if (c.say) x.say = c.say; if (c.ex) x.ex = c.ex; if (c.when) x.when = c.when;
-      if (c.imgId) { const im = await getImage(c.imgId); if (im) x.img = im; }
-      if (c.hand) { const hm = await getImage(c.hand); if (hm) x.handImg = hm; }
-      cards.push(x);
-    }
-    await FB.set('shared/' + code, { owner: user.uid, teacher: user.displayName || user.email, name: d.name, subject: d.subject, theme: d.theme || 'mint', cards, updatedAt: Date.now() });
-    d.shareCode = code; save(d);
-    state.shareMsg = '✅ Shared! Students can use the code now.';
-  } catch (e) { state.shareMsg = 'Sharing didn\'t work. (' + (e.code || e.message) + ')'; }
-  if (view === 'deck') render();
+    const code = await newCode(), snap = await deckSnapshot(d);
+    await FB.set('shared/' + code, { ...snap, label });
+    sharesOf(d).push({ code, label }); save(d);
+    shareStatus('✅ Code ' + code + ' is ready for ' + label + '.');
+  } catch (e) { shareStatus('That didn\'t work.' + (DEBUG ? ' (' + (e.code || e.message) + ')' : '')); }
+}
+// Push the current deck to every class code
+async function shareDeck() {
+  const d = deck(); if (!isTeacher() || !window.FB || !sharesOf(d).length) return;
+  shareStatus('Updating…');
+  try {
+    const snap = await deckSnapshot(d);
+    for (const x of sharesOf(d)) await FB.set('shared/' + x.code, { ...snap, label: x.label });
+    save(d);
+    shareStatus('✅ Updated for ' + (sharesOf(d).length === 1 ? sharesOf(d)[0].label : 'all ' + sharesOf(d).length + ' classes') + '.');
+  } catch (e) { shareStatus('Updating didn\'t work.' + (DEBUG ? ' (' + (e.code || e.message) + ')' : '')); }
+}
+async function renameClassCode(code) {
+  const d = deck(), x = sharesOf(d).find(y => y.code === code); if (!x) return;
+  const v = prompt('Name for this class code (like Period 2):', x.label); if (!v || !v.trim()) return;
+  x.label = v.trim(); save(d);
+  try { const cur = await FB.get('shared/' + code); if (cur) await FB.set('shared/' + code, { ...cur, label: x.label }); } catch (_) {}
+  render();
+}
+async function removeClassCode(code) {
+  const d = deck(), x = sharesOf(d).find(y => y.code === code); if (!x) return;
+  if (!confirm('Turn off code ' + code + ' (' + x.label + ')?\n\nStudents who already have the deck keep it, but new students can\'t use this code, and its progress won\'t show anymore.')) return;
+  try { await FB.set('shared/' + code, null); } catch (_) {}
+  d.shares = sharesOf(d).filter(y => y.code !== code); save(d); render();
 }
 function vGetDeck() {
   $('title').textContent = 'Get a deck from my teacher';
@@ -1472,7 +1526,7 @@ async function getDeck() {
   try { sh = await FB.get('shared/' + code); } catch (e) { m.innerHTML = `<div class="msg try">Couldn't look it up. (${esc(e.code || e.message)})</div>`; return; }
   if (!sh || !sh.cards) { m.innerHTML = `<div class="msg try">No deck has the code <b>${esc(code)}</b>. Check the letters and try again.</div>`; return; }
   if (DB.decks.some(d => d.fromCode === code) && !confirm('You already have this deck. Get another fresh copy?')) return;
-  const nd = { id: uid(), name: String(sh.name || 'Teacher deck'), subject: String(sh.subject || 'Other'), theme: THEMES.some(t => t.id === sh.theme) ? sh.theme : 'mint', fromCode: code, cards: [] };
+  const nd = { id: uid(), fromLabel: sh.label ? String(sh.label) : '', name: String(sh.name || 'Teacher deck'), subject: String(sh.subject || 'Other'), theme: THEMES.some(t => t.id === sh.theme) ? sh.theme : 'mint', fromCode: code, cards: [] };
   (Array.isArray(sh.cards) ? sh.cards : Object.values(sh.cards)).forEach(c => {
     if (!c || !c.term) return;
     const n = { id: uid(), term: String(c.term), def: String(c.def || ''), star: false, created: c.created || Date.now() };
@@ -1487,9 +1541,11 @@ async function getDeck() {
 
 /* ---------- How are my students doing? (teacher only) ---------- */
 async function openProgress() {
-  const d = deck(); if (!d || !d.shareCode || !isTeacher()) return;
-  go('progress', { deckId: d.id, loading: true });
-  try { state.data = (await FB.get('progress/' + d.shareCode)) || {}; } catch (e) { state.err = e.code || e.message; }
+  const d = deck(); if (!d || !sharesOf(d).length || !isTeacher()) return;
+  go('progress', { deckId: d.id, loading: true, ptab: 'all' });
+  state.data = {};
+  try { for (const x of sharesOf(d)) state.data[x.code] = (await FB.get('progress/' + x.code)) || {}; }
+  catch (e) { state.err = e.code || e.message; }
   state.loading = false; if (view === 'progress') render();
 }
 function ago(t) {
@@ -1504,11 +1560,19 @@ function vProgress() {
   if (!isTeacher()) return go('deck', { deckId: d.id });
   if (s.loading) { $('app').innerHTML = `<div class="panel">Loading…</div>`; return; }
   if (s.err) { $('app').innerHTML = `<div class="panel"><div class="msg try">Couldn't load student progress.${techCode(s.err)}</div><button onclick="openProgress()">Try again</button></div>`; return; }
-  const kids = Object.values(s.data || {}).filter(k => k && Array.isArray(k.cards)).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const sh = sharesOf(d), multi = sh.length > 1, tab = multi ? s.ptab || 'all' : 'all';
+  const codes = tab === 'all' ? sh : sh.filter(x => x.code === tab);
+  const kids = [];
+  codes.forEach(x => Object.values((s.data || {})[x.code] || {}).forEach(k => { if (k && Array.isArray(k.cards)) kids.push({ ...k, cls: x.label }); }));
+  kids.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const count = code => Object.values((s.data || {})[code] || {}).filter(k => k && Array.isArray(k.cards)).length;
   let h = `<div class="panel"><div class="sechead"><b>📊 ${esc(d.name)}</b><button onclick="openProgress()">🔄 Refresh</button></div>
-    <div class="muted">Share code <b>${esc(d.shareCode)}</b> · ${kids.length} student${kids.length === 1 ? '' : 's'}${kids.length ? ` · last activity ${ago(kids[0].updated)}` : ''}</div></div>`;
+    ${multi ? `<div class="seg2" style="flex-wrap:wrap">
+      <button class="${tab === 'all' ? 'on' : ''}" onclick="state.ptab='all';render()">All classes (${sh.reduce((n, x) => n + count(x.code), 0)})</button>
+      ${sh.map(x => `<button class="${tab === x.code ? 'on' : ''}" onclick="state.ptab='${x.code}';render()">${esc(x.label)} (${count(x.code)})</button>`).join('')}</div>` : ''}
+    <div class="muted">${codes.length === 1 ? `${esc(codes[0].label)} · code <b>${esc(codes[0].code)}</b> · ` : ''}${kids.length} student${kids.length === 1 ? '' : 's'}${kids.length ? ` · last activity ${ago(kids[0].updated)}` : ''}</div></div>`;
   if (!kids.length) {
-    h += `<div class="panel"><p>No students yet.</p><p class="muted">Students show up here after they sign in, get this deck with code <b>${esc(d.shareCode)}</b>, and study it.</p></div>`;
+    h += `<div class="panel"><p>No students yet${codes.length === 1 ? ' in ' + esc(codes[0].label) : ''}.</p><p class="muted">Students show up here after they sign in, get this deck with ${codes.length === 1 ? `code <b>${esc(codes[0].code)}</b>` : 'their class code'}, and study it.</p></div>`;
     $('app').innerHTML = h; return;
   }
   const words = {};
@@ -1529,7 +1593,7 @@ function vProgress() {
   h += `</div><div class="panel"><b>👥 Students</b>`;
   kids.forEach(k => {
     const starred = k.cards.filter(c => c.s), misses = k.cards.reduce((a, c) => a + (c.m || 0), 0);
-    h += `<details class="prow" style="display:block"><summary style="cursor:pointer"><b>${esc(k.name || k.email)}</b>
+    h += `<details class="prow" style="display:block"><summary style="cursor:pointer"><b>${esc(k.name || k.email)}</b>${multi && tab === 'all' ? ` <span class="pill">${esc(k.cls)}</span>` : ''}
         <span class="muted" style="font-size:.85em"> · ⭐ ${starred.length} · ✗ ${misses} · ${ago(k.updated)}</span></summary>
       ${starred.length ? `<div class="chips">${starred.map(c => `<span>⭐ ${esc(c.t)}</span>`).join('')}</div>` : `<p class="muted" style="margin:6px 0 0">No starred words.</p>`}
       <p class="muted" style="margin:6px 0 0;font-size:.8em">${esc(k.email || '')}</p></details>`;
