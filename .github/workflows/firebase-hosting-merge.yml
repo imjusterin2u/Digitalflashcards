@@ -1,4 +1,7 @@
-# Publishes the app to https://digitalflashcards-9a541.web.app every time main changes.
+# Publishes the app to both Firebase projects every time main changes:
+#   personal (testing): https://digitalflashcards-9a541.web.app
+#   school (students):  https://hm-digital-flashcard-builder.web.app
+# Each one is skipped until its Firebase connection (repo secret) exists.
 name: Publish to Firebase
 on:
   push:
@@ -7,18 +10,26 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: digitalflashcards-9a541
+            secret: FIREBASE_SERVICE_ACCOUNT_DIGITALFLASHCARDS_9A541
+          - project: hm-digital-flashcard-builder
+            secret: FIREBASE_SERVICE_ACCOUNT_HM_DIGITAL_FLASHCARD_BUILDER
     steps:
       - uses: actions/checkout@v4
       - name: Check that Firebase is connected
         id: check
         env:
-          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DIGITALFLASHCARDS_9A541 }}
+          SA: ${{ secrets[matrix.secret] }}
         run: |
-          if [ -z "$SA" ]; then echo "Firebase isn't connected yet. Skipping."; echo "ok=false" >> "$GITHUB_OUTPUT"; else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+          if [ -z "$SA" ]; then echo "${{ matrix.project }} isn't connected yet. Skipping."; echo "ok=false" >> "$GITHUB_OUTPUT"; else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
       - uses: FirebaseExtended/action-hosting-deploy@v0
         if: steps.check.outputs.ok == 'true'
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
-          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DIGITALFLASHCARDS_9A541 }}
+          firebaseServiceAccount: ${{ secrets[matrix.secret] }}
           channelId: live
-          projectId: digitalflashcards-9a541
+          projectId: ${{ matrix.project }}
