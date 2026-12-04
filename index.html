@@ -88,6 +88,19 @@ details.more summary{cursor:pointer;font-weight:600;color:var(--emerald)}
 .tlt small{display:block;color:#444}
 .pc .pw{font-weight:700;margin-top:.04in}
 .pc .pex{font-style:italic;margin-top:.04in}
+.seg2{display:flex;gap:8px;margin:10px 0}
+.seg2 button{flex:1}
+.seg2 button.on{background:var(--emerald);color:#fff}
+.pad{position:relative;border:2px solid var(--steel);border-radius:14px;overflow:hidden;
+  background:repeating-linear-gradient(#fff 0 37px,#dbe7f5 37px 38px);touch-action:none}
+.pad canvas{display:block;width:100%;touch-action:none;cursor:crosshair}
+.padtools{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
+.padtools button{min-height:44px;padding:6px 10px}
+.padtools .dot{width:44px;border-radius:50%;padding:0}
+.padtools .dot.on,.padtools .tool.on{outline:3px solid var(--celery);outline-offset:2px}
+.handimg{display:block;max-width:100%;margin:10px auto 0;border-radius:10px;background:#fff}
+.ans .handimg{max-height:110px;margin:0}
+.pc .phand{max-width:100%;max-height:1.9in;object-fit:contain;background:#fff;border-radius:4px}
 .linkbtn{border:none;background:none;min-height:0;padding:0 4px;color:var(--emerald);text-decoration:underline;font-size:inherit}
 .cimg{display:block;max-width:100%;max-height:260px;margin:12px auto 0;border-radius:10px;object-fit:contain;background:#fff}
 .flip .cimg{max-height:200px}
@@ -529,6 +542,7 @@ async function uploadPendingImages() {
   let changed = null;
   for (const d of DB.decks) for (const c of d.cards) {
     if (c.imgId && !c.imgUp) { const data = await getImage(c.imgId); if (data && await putImage(c.imgId, data)) { c.imgUp = true; changed = d; } }
+    if (c.hand && !c.handUp) { const data = await getImage(c.hand); if (data && await putImage(c.hand, data)) { c.handUp = true; changed = d; } }
   }
   if (changed) save(changed);
 }
@@ -680,7 +694,7 @@ function vDeck() {
   d.cards.forEach(c => {
     h += `<div class="cardrow">
       <button class="icon" aria-label="Hear ${esc(c.term)}" onclick="speakCard('${c.id}','term')">🔊</button>
-      <div class="t"><b>${esc(c.term)}${c.imgId ? ' 🖼️' : ''}${c.when ? ` <span class="muted" style="font-weight:400">📅 ${esc(c.when)}</span>` : ''}</b><small>${esc(c.def)}</small></div>
+      <div class="t"><b>${esc(c.term)}${c.imgId ? ' 🖼️' : ''}${c.when ? ` <span class="muted" style="font-weight:400">📅 ${esc(c.when)}</span>` : ''}</b><small>${c.hand ? '✍️ ' : ''}${esc(c.def || (c.hand ? 'Handwritten' : ''))}</small></div>
       <button class="star" aria-label="Star" onclick="toggleStar('${c.id}')">${c.star ? '⭐' : '☆'}</button>
       <button class="icon" aria-label="Edit" onclick="go('edit',{deckId:'${d.id}',cardId:'${c.id}'})">✏️</button></div>`;
   });
@@ -700,7 +714,7 @@ function speakCard(id, side) { const c = card(id); if (c) speak(side === 'term' 
 function toggleStar(id) { const c = card(id); if (!c) return; c.star = !c.star; save(deck()); render(); }
 function deleteDeck() {
   const d = deck(); if (!d || !confirm(`Delete “${d.name}” and all its cards?`)) return;
-  d.cards.forEach(c => dropImage(c.imgId));
+  d.cards.forEach(c => { dropImage(c.imgId); dropImage(c.hand); });
   DB.decks = DB.decks.filter(x => x.id !== d.id); save(); go('home');
 }
 
@@ -778,11 +792,15 @@ function vCreate() {
   if (s.step === 4) {
     h = `<div class="panel">${stepsBar(4)}<div class="steptitle">Step 4 of 4 · Write the definition</div>
       <div class="row mt"><b class="grow" style="font-size:1.3em">${esc(s.term)}</b><button class="icon" onclick="speak(state.term)" aria-label="Hear the word">🔊</button>${s.star ? '<span>⭐</span>' : ''}</div>
-      <label for="def">What does it mean?</label>
+      <label>What does it mean?</label>
+      ${defModeTabs()}
+      ${s.defMode === 'write' ? `${padHTML()}
+      <details class="more" ${s.def ? 'open' : ''}><summary>⌨️ Also type it (optional, so the app can read it aloud)</summary>` : ''}
       <textarea id="def" placeholder="Type or tap 🎤 Talk to type" oninput="state.def=this.value">${esc(s.def || '')}</textarea>
       <div class="row mt">${!srBroken ? `<button id="dictBtn" class="grow" onclick="dictate('def','dictBtn')">🎤 Talk to type</button>` : ''}
         <button class="grow" onclick="speak($('def').value.trim())">🔊 Read it to me</button></div>
-      <div id="defMsg">${srBroken ? KEYBOARD_TIP : ''}</div>
+      ${s.defMode === 'write' ? '</details>' : SCRIBBLE_TIP}
+      <div id="defMsg">${srBroken && s.defMode !== 'write' ? KEYBOARD_TIP : ''}</div>
       ${picUI()}
       ${moreUI(s.ex, s.when, !!(s.ex || s.when))}
       <button class="primary big mt" onclick="saveCard()">✅ Save card</button></div>`;
@@ -794,6 +812,7 @@ function vCreate() {
       <button class="big mt" onclick="go('deck',{deckId:'${d.id}'})">Done</button></div>`;
   }
   $('app').innerHTML = h;
+  if (s.step === 4 && s.defMode === 'write') initPad();
 }
 function toStep2() {
   const t = $('term').value.trim();
@@ -940,16 +959,17 @@ function dictate(fieldId, btnId) {
 }
 function saveCard() {
   stopListening();
-  const def = $('def').value.trim();
-  if (!def) { $('defMsg').innerHTML = `<div class="msg try">Add what the word means first.</div>`; $('def').focus(); return; }
+  const def = $('def').value.trim(), hand = state.defMode === 'write' ? padToPNG() : null;
+  if (!def && !hand) { $('defMsg').innerHTML = `<div class="msg try">${state.defMode === 'write' ? 'Write' : 'Add'} what the word means first.</div>`; return; }
   const c = { id: uid(), term: state.term, def, star: !!state.star, created: Date.now() };
+  if (hand) { c.hand = uid(); putImage(c.hand, hand).then(ok => { if (ok) { c.handUp = true; save(deck()); } }); }
   if (state.sylEdited && state.syl) c.syl = state.syl;
   if (state.say) c.say = state.say;
   const ex = ($('ex') && $('ex').value.trim()) || '', when = ($('when') && $('when').value.trim()) || '';
   if (ex) c.ex = ex; if (when) c.when = when;
   const d = deck(); d.cards.push(c);
   if (state.img) { c.imgId = uid(); putImage(c.imgId, state.img).then(ok => { if (ok) { c.imgUp = true; save(d); } }); }
-  save(d); state.step = 5; state.img = null; render();
+  save(d); state.step = 5; state.img = null; state.pad = null; state.defMode = 'type'; render();
 }
 
 /* ---------- Edit a card ---------- */
@@ -971,7 +991,12 @@ function vEdit() {
     <label for="esay">How each part sounds <span class="muted" style="font-weight:400">(only if the voice says a part wrong)</span></label>
     <input id="esay" value="${esc(c.say || '')}" placeholder="${esc(sayText(c.term, c.syl))}" autocapitalize="off" spellcheck="false">
     <p class="muted" style="margin-top:4px">Example: mitochondria → my-toe-kon-dree-uh. Leave blank to let the app decide.</p>
-    <label for="edef">Definition</label>
+    <label>Definition</label>
+    ${c.hand && !state.handRemoved && !state.defMode ? `${imgTag(c.hand, 'handimg')}
+      <div class="row mt"><button class="grow" onclick="state.defMode='write';state.pad=null;render()">✍️ Write it again</button>
+      <button class="grow danger" onclick="state.handRemoved=true;render()">✕ Remove handwriting</button></div>`
+    : state.defMode === 'write' ? padHTML() : `<button class="mt" onclick="state.defMode='write';state.pad=null;render()">✍️ Write it by hand</button>`}
+    <p class="muted" style="margin:10px 0 4px">Typed definition${c.hand || state.defMode === 'write' ? ' (optional)' : ''}:</p>
     <textarea id="edef">${esc(c.def)}</textarea>
     <div class="row mt">${!srBroken ? `<button id="edBtn" class="grow" onclick="dictate('edef','edBtn')">🎤 Talk to type</button>` : ''}
       <button class="grow" onclick="speak($('edef').value.trim())">🔊 Read it to me</button></div>
@@ -980,10 +1005,15 @@ function vEdit() {
     ${moreUI(state.ex === undefined ? c.ex : state.ex, state.when === undefined ? c.when : state.when, !!(c.ex || c.when))}
     <button class="primary big mt" onclick="saveEdit()">Save changes</button>
     <button class="big mt danger" onclick="deleteCard()">🗑 Delete card</button></div>`;
+  if (state.defMode === 'write') initPad();
 }
 function saveEdit() {
   const c = card(state.cardId), t = $('eterm').value.trim(), d = $('edef').value.trim();
-  if (!t || !d) { $('defMsg').innerHTML = `<div class="msg try">The word and definition can't be empty.</div>`; return; }
+  const newHand = state.defMode === 'write' ? padToPNG() : null;
+  const keepsHand = (c.hand && !state.handRemoved && state.defMode !== 'write') || !!newHand;
+  if (!t || (!d && !keepsHand)) { $('defMsg').innerHTML = `<div class="msg try">The word can't be empty, and the card needs a definition (typed or handwritten).</div>`; return; }
+  if (state.handRemoved || newHand) { dropImage(c.hand); delete c.hand; delete c.handUp; }
+  if (newHand) { const dk = deck(); c.hand = uid(); putImage(c.hand, newHand).then(ok => { if (ok) { c.handUp = true; save(dk); } }); }
   const sy = $('esyl').value.trim().replace(/\s*-\s*/g, '-');
   c.term = t; c.def = d;
   const ex = $('ex').value.trim(), when = $('when').value.trim();
@@ -1001,9 +1031,89 @@ function saveEdit() {
 }
 function deleteCard() {
   if (!confirm('Delete this card?')) return;
-  const d = deck(), gone = card(state.cardId); if (gone) dropImage(gone.imgId);
+  const d = deck(), gone = card(state.cardId); if (gone) { dropImage(gone.imgId); dropImage(gone.hand); }
   d.cards = d.cards.filter(c => c.id !== state.cardId); save(d); go('deck', { deckId: d.id });
 }
+
+/* ---------- Handwriting pad ----------
+   Card-shaped pad for a finger, Apple Pencil or Logitech Crayon. Once a pen is used, finger/palm touches are
+   ignored. Strokes are kept (for undo) in normalized 0–1 coordinates and saved as a transparent PNG. */
+const PAD = { ratio: 1.46, colors: ['#1d2a44', '#1e5bd8', '#c62828', '#046A38'] };
+function padHTML() {
+  const p = state.pad || (state.pad = { strokes: [], color: PAD.colors[0], size: 'thin', tool: 'pen' });
+  return `<div class="pad"><canvas id="padC" aria-label="Writing area"></canvas></div>
+    <div class="padtools">
+      ${PAD.colors.map(c => `<button class="dot ${p.tool === 'pen' && p.color === c ? 'on' : ''}" style="background:${c}" aria-label="Pen color" onclick="padSet({color:'${c}',tool:'pen'})"></button>`).join('')}
+      <button class="tool ${p.size === 'thin' && p.tool === 'pen' ? 'on' : ''}" onclick="padSet({size:'thin',tool:'pen'})">✏️ Thin</button>
+      <button class="tool ${p.size === 'thick' && p.tool === 'pen' ? 'on' : ''}" onclick="padSet({size:'thick',tool:'pen'})">🖍️ Thick</button>
+      <button class="tool ${p.tool === 'erase' ? 'on' : ''}" onclick="padSet({tool:'erase'})">🧽 Eraser</button>
+      <button onclick="padUndo()">↩️ Undo</button>
+      <button onclick="padClear()">🗑 Clear</button>
+    </div>`;
+}
+function padSet(o) { Object.assign(state.pad, o); const t = document.querySelector('.padtools'); if (t) t.outerHTML = padHTML().replace(/^[\s\S]*?<\/div>\s*/, ''); }
+function padUndo() { state.pad.strokes.pop(); padDraw(); }
+function padClear() { if (state.pad.strokes.length && !confirm('Clear your writing?')) return; state.pad.strokes = []; padDraw(); }
+function strokeWidth(st, w) { return st.tool === 'erase' ? w * 0.05 : w * (st.size === 'thick' ? 0.011 : 0.005); }
+function drawStrokes(ctx, strokes, w, h) {
+  ctx.clearRect(0, 0, w, h); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const st of strokes) {
+    const pts = st.pts; if (!pts.length) continue;
+    ctx.globalCompositeOperation = st.tool === 'erase' ? 'destination-out' : 'source-over';
+    ctx.strokeStyle = st.color; ctx.fillStyle = st.color; ctx.lineWidth = strokeWidth(st, w);
+    if (pts.length === 1) { ctx.beginPath(); ctx.arc(pts[0][0] * w, pts[0][1] * h, ctx.lineWidth / 2, 0, 7); ctx.fill(); continue; }
+    ctx.beginPath(); ctx.moveTo(pts[0][0] * w, pts[0][1] * h);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2;
+      ctx.quadraticCurveTo(pts[i][0] * w, pts[i][1] * h, mx * w, my * h);
+    }
+    const l = pts[pts.length - 1]; ctx.lineTo(l[0] * w, l[1] * h); ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+function padDraw() {
+  const c = $('padC'); if (!c) return;
+  drawStrokes(c.getContext('2d'), state.pad.strokes, c.width, c.height);
+}
+function initPad() {
+  const c = $('padC'); if (!c) return;
+  const p = state.pad, dpr = window.devicePixelRatio || 1;
+  const size = () => { const w = c.clientWidth; c.width = Math.round(w * dpr); c.height = Math.round(w / PAD.ratio * dpr); c.style.height = (w / PAD.ratio) + 'px'; padDraw(); };
+  size(); window.onresize = () => { if ($('padC')) size(); };
+  let cur = null;
+  const pos = e => { const r = c.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
+  c.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'pen') p.penSeen = true;
+    if (e.pointerType === 'touch' && p.penSeen) return;   // palm rejection once a pen/Crayon is used
+    e.preventDefault(); try { c.setPointerCapture(e.pointerId); } catch (_) {}
+    cur = { id: e.pointerId, tool: p.tool, color: p.color, size: p.size, pts: [pos(e)] };
+    p.strokes.push(cur); padDraw();
+  });
+  c.addEventListener('pointermove', e => {
+    if (!cur || e.pointerId !== cur.id) return;
+    let evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    if (!evs.length) evs = [e];
+    for (const ev of evs) cur.pts.push(pos(ev));
+    padDraw();
+  });
+  const end = e => { if (cur && e.pointerId === cur.id) cur = null; };
+  c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
+}
+function padToPNG() {
+  const strokes = (state.pad && state.pad.strokes || []).filter(st => st.tool !== 'erase' || true);
+  if (!strokes.some(st => st.tool === 'pen')) return null;
+  const w = 900, h = Math.round(w / PAD.ratio), c = document.createElement('canvas');
+  c.width = w; c.height = h; drawStrokes(c.getContext('2d'), strokes, w, h);
+  return c.toDataURL('image/png');
+}
+function defModeTabs() {
+  const m = state.defMode || 'type';
+  return `<div class="seg2" role="tablist">
+    <button class="${m === 'type' ? 'on' : ''}" onclick="setDefMode('type')">⌨️ Type it</button>
+    <button class="${m === 'write' ? 'on' : ''}" onclick="setDefMode('write')">✍️ Write it</button></div>`;
+}
+function setDefMode(m) { const t = $('def'); if (t) state.def = t.value; state.defMode = m; render(); }
+const SCRIBBLE_TIP = `<p class="muted" style="margin:6px 0 0">✏️ Have a Crayon or Apple Pencil? Write right in the box and it turns into typing.</p>`;
 
 function moreUI(ex, when, open) {
   return `<details class="more" ${open ? 'open' : ''}><summary>➕ More (optional): example sentence, year or date</summary>
@@ -1031,7 +1141,7 @@ function vStudy() {
   $('app').innerHTML = `<p class="center muted">Card ${s.i + 1} of ${s.list.length}</p>
     <div class="panel flip" style="${themeStyle(deck())}" role="button" tabindex="0" onclick="flipCard()">
       <div class="side">${s.flipped ? 'Definition' : 'Word'}</div>
-      <div class="txt">${esc(s.flipped ? c.def : c.term)}</div>${s.flipped ? backExtras(c) + imgTag(c.imgId) : '<div id="studySyl" class="sylshow"></div>'}
+      ${s.flipped && c.hand ? imgTag(c.hand, 'handimg') : ''}${!s.flipped || c.def ? `<div class="txt">${esc(s.flipped ? c.def : c.term)}</div>` : ''}${s.flipped ? backExtras(c) + imgTag(c.imgId) : '<div id="studySyl" class="sylshow"></div>'}
       <div class="muted">Tap to flip</div></div>
     <div class="row"><button class="grow" onclick="readSide()">🔊 Read it</button>
       <button class="grow" onclick="readSide(true)">🐢 ${s.flipped ? 'Slow' : 'Syllables'}</button>
@@ -1043,7 +1153,8 @@ function vStudy() {
 function readSide(slow) {
   if (view !== 'study') return; const c = card(state.list[state.i]); if (!c) return;
   if (slow && !state.flipped) return sayParts(c.term, c.syl, 'studySyl', c.say);
-  speak(state.flipped ? c.def + (c.ex ? '. Example: ' + c.ex : '') : c.term, slow);
+  if (state.flipped && !c.def && !c.ex) return;   // handwritten only: nothing to read
+  speak(state.flipped ? (c.def || '') + (c.ex ? '. Example: ' + c.ex : '') : c.term, slow);
 }
 function flipCard() { state.flipped = !state.flipped; render(); if (DB.settings.autoRead) readSide(); }
 function moveCard(n) {
@@ -1061,12 +1172,13 @@ function startQuiz(reverse) {
 }
 function prepQuestion() {
   const s = state, d = deck(), c = card(s.order[s.i]), key = s.reverse ? 'term' : 'def';
-  const others = shuffle(d.cards.filter(x => x.id !== c.id && norm(x[key]) !== norm(c[key]))).slice(0, 3);
+  const k = x => key === 'def' && !x.def ? 'hand:' + x.hand : norm(x[key]);
+  const others = shuffle(d.cards.filter(x => x.id !== c.id && k(x) !== k(c))).slice(0, 3);
   Object.assign(s, { choices: shuffle([c, ...others].map(x => x.id)), answered: null, showWord: false });
 }
 function newQuestion() {
   prepQuestion(); render();
-  const c = card(state.order[state.i]); speak(state.reverse ? c.def : c.term);
+  const c = card(state.order[state.i]); if (!state.reverse || c.def) speak(state.reverse ? c.def : c.term);
 }
 function vQuiz() {
   const s = state, d = deck(); if (!d) return go('home');
@@ -1090,6 +1202,7 @@ function vQuiz() {
       <div class="row mt"><button class="grow" onclick="sayParts(card('${c.id}').term,card('${c.id}').syl,state.showWord||state.answered?'quizSyl':null,card('${c.id}').say)">🐢 Syllables</button>
         <button class="grow" onclick="state.showWord=!state.showWord;render()">${s.showWord ? '🙈 Hide word' : '👀 Show word'}</button></div>
       ${s.showWord || s.answered ? `<div class="term">${esc(c.term)}</div><div id="quizSyl" class="sylshow"></div>` : ''}`;
+  else if (!c.def && c.hand) h += `<p style="margin:0 0 6px"><b>Read the meaning:</b></p>${imgTag(c.hand, 'handimg')}`;
   else h += `<button class="primary big" onclick="speakCard('${c.id}','def')">🔊 Play the meaning</button>
       <div class="row mt"><button class="grow" onclick="speak(card('${c.id}').def,true)">🐢 Slow</button>
         <button class="grow" onclick="state.showWord=!state.showWord;render()">${s.showWord ? '🙈 Hide meaning' : '👀 Show meaning'}</button></div>
@@ -1099,8 +1212,9 @@ function vQuiz() {
     const x = card(id);
     let cls = '';
     if (s.answered) { if (id === c.id) cls = 'right'; else if (id === s.answered) cls = 'wrong'; }
-    h += `<div class="choice"><button class="icon" aria-label="Hear answer ${n + 1}" onclick="speakCard('${id}','${side}')">🔊</button>
-      <button class="ans ${cls}" ${s.answered ? 'disabled style="opacity:1"' : ''} onclick="answer('${id}')"${s.reverse ? ' style="font-weight:700"' : ''}>${esc(x[side])}</button></div>`;
+    const handOnly = side === 'def' && !x.def && x.hand;
+    h += `<div class="choice">${handOnly ? '' : `<button class="icon" aria-label="Hear answer ${n + 1}" onclick="speakCard('${id}','${side}')">🔊</button>`}
+      <button class="ans ${cls}" ${s.answered ? 'disabled style="opacity:1"' : ''} onclick="answer('${id}')"${s.reverse ? ' style="font-weight:700"' : ''}>${handOnly ? imgTag(x.hand, 'handimg') : esc(x[side])}</button></div>`;
   });
   if (s.answered) {
     const ok = s.answered === c.id;
@@ -1187,6 +1301,7 @@ async function shareDeck() {
       const x = { term: c.term, def: c.def, created: c.created || 0 };
       if (c.syl) x.syl = c.syl; if (c.say) x.say = c.say; if (c.ex) x.ex = c.ex; if (c.when) x.when = c.when;
       if (c.imgId) { const im = await getImage(c.imgId); if (im) x.img = im; }
+      if (c.hand) { const hm = await getImage(c.hand); if (hm) x.handImg = hm; }
       cards.push(x);
     }
     await FB.set('shared/' + code, { owner: user.uid, teacher: user.displayName || user.email, name: d.name, subject: d.subject, theme: d.theme || 'mint', cards, updatedAt: Date.now() });
@@ -1222,6 +1337,7 @@ async function getDeck() {
     const n = { id: uid(), term: String(c.term), def: String(c.def || ''), star: false, created: c.created || Date.now() };
     if (c.syl) n.syl = c.syl; if (c.say) n.say = c.say; if (c.ex) n.ex = c.ex; if (c.when) n.when = c.when;
     if (typeof c.img === 'string' && c.img.startsWith('data:image/')) { n.imgId = uid(); putImage(n.imgId, c.img).then(ok => { if (ok) { n.imgUp = true; save(nd); } }); }
+    if (typeof c.handImg === 'string' && c.handImg.startsWith('data:image/')) { n.hand = uid(); putImage(n.hand, c.handImg).then(ok => { if (ok) { n.handUp = true; save(nd); } }); }
     nd.cards.push(n);
   });
   DB.decks.push(nd); save(nd);
@@ -1240,6 +1356,7 @@ function vPrint() {
   const back = c => {
     if (!c) return `<div class="pc empty"></div>`;
     const len = c.def + (c.ex || '') + (c.when || ''), sz = c.imgId || c.ex ? (sizeD(len) ? 'xs' : 's') : sizeD(len);
+    if (c.hand) return `<div class="pc" style="${st}">${imgTag(c.hand, 'phand')}${c.def ? `<div class="pd xs">${esc(c.def)}</div>` : ''}</div>`;
     return `<div class="pc" style="${st}">${imgTag(c.imgId, 'pimg')}<div class="pd ${sz}">${esc(c.def)}${c.when ? `<div class="pw">${esc(c.when)}</div>` : ''}${c.ex ? `<div class="pex">“${esc(c.ex)}”</div>` : ''}</div></div>`;
   };
   let sheets = '';
@@ -1323,7 +1440,7 @@ function recordTest() {
 async function exportDeck() {
   const d = deck();
   const out = { ...d, cards: [] };
-  for (const c of d.cards) { const x = { ...c }; delete x.imgUp; if (c.imgId) x.img = await getImage(c.imgId); out.cards.push(x); }
+  for (const c of d.cards) { const x = { ...c }; delete x.imgUp; delete x.handUp; if (c.imgId) x.img = await getImage(c.imgId); if (c.hand) x.handImg = await getImage(c.hand); out.cards.push(x); }
   const name = (d.subject + ' - ' + d.name).replace(/[^\w\- ]+/g, '').trim() + ' (Say It deck).json';
   const text = JSON.stringify({ app: 'say-it-flashcards', version: 2, deck: out });
   // On iPads, use the Share sheet so it can be saved to Files instead of opening as text
@@ -1353,6 +1470,7 @@ $('importFile').addEventListener('change', e => {
           const n = { id: uid(), term: String(c.term), def: String(c.def || ''), star: !!c.star, created: c.created || Date.now() };
           if (c.syl) n.syl = String(c.syl); if (c.say) n.say = String(c.say); if (c.ex) n.ex = String(c.ex); if (c.when) n.when = String(c.when);
           if (typeof c.img === 'string' && c.img.startsWith('data:image/')) { n.imgId = uid(); putImage(n.imgId, c.img).then(ok => { if (ok) { n.imgUp = true; save(nd); } }); }
+          if (typeof c.handImg === 'string' && c.handImg.startsWith('data:image/')) { n.hand = uid(); putImage(n.hand, c.handImg).then(ok => { if (ok) { n.handUp = true; save(nd); } }); }
           return n;
         }) };
       DB.decks.push(nd); save(nd); go('deck', { deckId: nd.id });
