@@ -853,8 +853,18 @@ function vDeck() {
   $('title').textContent = d.name;
   const st = d.cards.filter(c => c.star).length, dated = d.cards.filter(c => yearVal(c.when) !== null).length;
   const n = d.cards.length, SHOW = 5, showAll = state.showAll || n <= SHOW + 1;
-  let h = `<div class="panel deckhead"><div class="grow"><div style="font-size:1.25em;font-weight:700">${esc(d.name)}</div>
-      <div class="muted"><span class="pill">${esc(d.subject)}</span>${n} card${n === 1 ? '' : 's'}${st ? ` · ⭐ ${st}` : ''}${d.fromCode ? ' · from your teacher' : ''}</div></div></div>`;
+  const subs = [...new Set(DB.decks.map(x => x.subject))];
+  let h = state.renaming
+    ? `<div class="panel"><b>✏️ Rename deck</b>
+        <label for="rnName">Deck name</label>
+        <input id="rnName" value="${esc(d.name)}" autocomplete="off" onkeydown="if(event.key==='Enter')renameDeck()">
+        <label for="rnSub">Class</label>
+        <input id="rnSub" list="rnSubs" value="${esc(d.subject)}" autocomplete="off" onkeydown="if(event.key==='Enter')renameDeck()">
+        <datalist id="rnSubs">${subs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+        <div class="row mt"><button class="primary grow" onclick="renameDeck()">Save</button><button class="grow" onclick="state.renaming=false;render()">Cancel</button></div></div>`
+    : `<div class="panel deckhead"><div class="grow"><div style="font-size:1.25em;font-weight:700">${esc(d.name)}</div>
+      <div class="muted"><span class="pill">${esc(d.subject)}</span>${n} card${n === 1 ? '' : 's'}${st ? ` · ⭐ ${st}` : ''}${d.fromCode ? ' · from your teacher' : ''}</div></div>
+      <button onclick="state.renaming=true;render();$('rnName').select()" aria-label="Rename deck">✏️ Rename</button></div>`;
   h += `<div class="panel"><b>📚 Study tools</b>
       ${n ? '' : '<p class="muted" style="margin:6px 0 0">Add a card below to start studying.</p>'}
       <div class="tools">
@@ -908,6 +918,13 @@ function vDeck() {
         ${showBackups() ? `<button onclick="exportDeck()">💾 Save backup file</button>` : ''}</div>
       <hr><button class="danger" onclick="deleteDeck()">🗑 Delete this deck</button></details>`;
   $('app').innerHTML = h;
+}
+function renameDeck() {
+  const d = deck(), name = $('rnName').value.trim(), sub = $('rnSub').value.trim() || 'Other';
+  if (!name) { $('rnName').focus(); return; }
+  d.name = name; d.subject = sub; state.renaming = false; save(d);
+  if (isTeacher() && sharesOf(d).length) state.shareMsg = 'Renamed. Tap 🔄 Update so students who get the deck from now on see the new name.';
+  render();
 }
 function speakCard(id, side) { const c = card(id); if (c) speak(side === 'term' ? c.term : c.def); }
 function toggleStar(id) { const c = card(id); if (!c) return; c.star = !c.star; save(deck()); render(); }
