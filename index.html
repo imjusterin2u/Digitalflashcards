@@ -1175,7 +1175,7 @@ function startPractice(starredOnly) {
 function loadPracticeWord() {
   if (state.clipURL) URL.revokeObjectURL(state.clipURL);
   const c = card(state.order[state.i]);
-  Object.assign(state, { step: 3, term: c.term, syl: c.syl, say: c.say, tries: 0, status: '', heard: '', listening: false, silent: 0,
+  Object.assign(state, { step: 3, term: c.term, syl: c.syl, say: c.say, tries: 0, status: '', heard: '', listening: false, silent: 0, flipped: false, autoFlipped: false,
     mode: srBroken ? fallbackMode() : 'speech', rec: 'idle', said: '', typed: 0, clipURL: null });
 }
 function practiceNext(moveOn) {
@@ -1202,13 +1202,28 @@ function vPractice() {
       <button class="big mt" onclick="go('deck',{deckId:'${d.id}'})">Back to deck</button></div>`;
     return;
   }
-  const last = s.i === s.order.length - 1;
+  const last = s.i === s.order.length - 1, c = card(s.order[s.i]);
+  // Saying it right flips the card over to show the meaning, once per word
+  if (s.status === 'good' && !s.autoFlipped) { s.autoFlipped = true; s.flipped = true; }
   const nav = { good: 'practiceNext(false)', goodLabel: last ? 'Finish ✓' : 'Next word →', move: 'practiceNext(true)', skip: 'practiceNext(false)', skipLabel: 'Skip →' };
-  $('app').innerHTML = `<p class="center muted">Word ${s.i + 1} of ${s.order.length} · ✅ ${s.firstTry + s.gotIt}</p>
-    <div class="panel"><div class="steptitle">Listen, then say it</div>
-      <div class="term">${esc(s.term)}</div>${sayStepHTML(s, nav)}</div>
+  const back = `${c.hand ? imgTag(c.hand, 'handimg') : ''}${c.def ? `<div class="txt">${esc(c.def)}</div>` : ''}${backExtras(c)}${imgTag(c.imgId)}`;
+  $('app').innerHTML = `<p class="center muted">Word ${s.i + 1} of ${s.order.length} · ✅ ${s.firstTry + s.gotIt + (s.status === 'good' ? 1 : 0)}</p>
+    <div class="panel flip" style="${themeStyle(d)};min-height:200px" role="button" tabindex="0" onclick="practiceFlip()">
+      <div class="side">${s.flipped ? 'Meaning' : 'Word'}</div>
+      ${s.flipped ? back : `<div class="txt" style="font-size:2em">${esc(s.term)}</div>`}
+      <div class="muted">Tap to flip</div></div>
+    <div class="panel"><div class="steptitle">${s.status === 'good' ? 'You said it!' : 'Listen, then say the word'}</div>${sayStepHTML(s, nav)}</div>
     ${s.status !== 'good' ? `<button class="big" onclick="practiceNext(false)">Skip this word →</button>` : ''}`;
   bindSayBox();
+}
+function practiceFlip() {
+  state.flipped = !state.flipped;
+  const listening = state.listening || (recorder && recorder.state === 'recording');
+  const b = $('sayBox'); if (b) state.said = b.value;
+  render();
+  if (listening || !DB.settings.autoRead) return;
+  const c = card(state.order[state.i]);
+  if (state.flipped) { if (c.def) speak(c.def + (c.ex ? '. Example: ' + c.ex : '')); } else speak(c.term);
 }
 
 function startStudy(starredOnly) {
