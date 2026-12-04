@@ -530,10 +530,10 @@ function listenLong({ silenceMs = 1800, maxMs = 10000, onUpdate, onDone, onError
   hush();
   let r; try { r = new SR(); } catch (e) { onError('unsupported'); return; }
   r.lang = 'en-US'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 3;
-  let done = false, full = '', alts = [], silT = null;
+  let done = false, stopping = false, full = '', alts = [], silT = null, stopT = null;
   const finish = (how, code) => {
     if (done) return; done = true;
-    clearTimeout(silT); clearTimeout(maxT); activeRec = null;
+    clearTimeout(silT); clearTimeout(maxT); clearTimeout(stopT); activeRec = null;
     try { r.stop(); } catch (_) {}
     if (how === 'error') return onError(code);
     if (!full) return onNothing();
@@ -548,12 +548,22 @@ function listenLong({ silenceMs = 1800, maxMs = 10000, onUpdate, onDone, onError
     alts = [full];
     for (let k = 1; k < last.length; k++) alts.push((before + ' ' + last[k].transcript).trim());
     if (onUpdate && onUpdate(full, alts)) return finish('ok');
-    clearTimeout(silT); silT = setTimeout(() => finish('ok'), silenceMs);
+    if (stopping) return;
+    // Wait longer if the speech service is still working on the last piece
+    clearTimeout(silT); silT = setTimeout(requestStop, last.isFinal ? silenceMs : silenceMs + 1200);
+  };
+  // Ask the speech service to finish, and wait for its last results before checking
+  // (stopping right away cut off long words like "mitochondria" that were still being processed)
+  const requestStop = () => {
+    if (done || stopping) return;
+    stopping = true; clearTimeout(silT);
+    try { r.stop(); } catch (_) { return finish('ok'); }
+    stopT = setTimeout(() => finish('ok'), 2500);
   };
   r.onerror = e => { if (done) return; (e.error === 'no-speech' || e.error === 'aborted') ? finish('ok') : finish('error', e.error); };
   r.onend = () => finish('ok');
-  const maxT = setTimeout(() => finish('ok'), maxMs);
-  activeRec = { abort: () => finish('ok') };
+  const maxT = setTimeout(requestStop, maxMs);
+  activeRec = { abort: () => finish('ok'), stop: requestStop };
   try { r.start(); } catch (e) { finish('error', 'start'); }
 }
 function stopListening() { if (activeRec) { try { activeRec.abort(); } catch (_) {} activeRec = null; } }
@@ -566,13 +576,27 @@ function lev(a, b) {
   return p[n];
 }
 // "Recognizable" = the computer heard the word, allowing small differences
+// Consonant "sound skeleton": mitochondria and "my toe con dree a" both become m-t-k-n-t-r
+function soundKey(s) {
+  let w = String(s).toLowerCase().replace(/[^a-z]/g, '');
+  w = w.replace(/^kn/, 'n').replace(/^wr/, 'r').replace(/^ps/, 's').replace(/gh/g, '').replace(/ph/g, 'f').replace(/sch/g, 'sk')
+       .replace(/ck/g, 'k').replace(/c(?=[eiy])/g, 's').replace(/ch/g, 'k').replace(/c/g, 'k').replace(/q/g, 'k').replace(/x/g, 'ks')
+       .replace(/z/g, 's').replace(/[sc]h|ti(?=[aeiou])|si(?=[aeiou])/g, 'x').replace(/th/g, '0').replace(/dg/g, 'j')
+       .replace(/[dt]/g, 't').replace(/[bp]/g, 'p').replace(/[gk]/g, 'k').replace(/[fv]/g, 'f');
+  const first = w[0] || '';
+  return (first + w.slice(1).replace(/[aeiouyhw]/g, '')).replace(/[aeiouyhw]/g, '').replace(/(.)\1+/g, '$1');
+}
 function matches(target, alts) {
   const t = norm(target); if (!t) return false;
+  const ks = soundKey(target);
   return alts.some(a => {
     const h = norm(a); if (!h) return false;
     if (h === t || h.includes(t)) return true;
     if (t.length <= 4) return false;
-    return 1 - lev(h, t) / Math.max(h.length, t.length) >= 0.75;
+    if (1 - lev(h, t) / Math.max(h.length, t.length) >= 0.75) return true;
+    // Sounds the same even if the speech service spelled or split it differently (but not a partial word)
+    const kh = soundKey(a);
+    return ks.length >= 3 && kh.length >= ks.length && 1 - lev(kh, ks) / Math.max(kh.length, ks.length) >= 0.8;
   });
 }
 const MIC_HELP = `<b>The microphone is blocked.</b><br>
@@ -1055,7 +1079,7 @@ function toStep4(star) { stopListening(); Object.assign(state, { step: 4, star: 
 function fallbackMode() { return inFrame ? 'keyboard' : 'record'; }
 const canRecord = () => !inFrame && !!(navigator.mediaDevices && window.MediaRecorder);
 function sayIt() {
-  if (state.listening) { stopListening(); if (recorder) recorder.stop(); return; }
+  if (state.listening) { if (activeRec && activeRec.stop) activeRec.stop(); else stopListening(); return; }
   const tok = state;
   state.listening = true; state.status = ''; render();
   // Record at the same time so the student can hear themselves afterward
@@ -1101,7 +1125,7 @@ function sayIt() {
 // Talk-to-type: adds what the student says to a text box
 function dictate(fieldId, btnId) {
   const btn = $(btnId);
-  if (activeRec) { stopListening(); btn.textContent = '🎤 Talk to type'; return; }
+  if (activeRec) { activeRec.stop ? activeRec.stop() : stopListening(); btn.textContent = '🎤 Talk to type'; return; }
   btn.textContent = '⏹ Listening… tap to stop';
   const tok = state;
   const reset = () => { const b = $(btnId); if (b) b.textContent = '🎤 Talk to type'; };
