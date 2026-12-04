@@ -74,6 +74,20 @@ hr{border:none;border-top:2px solid var(--steel);margin:20px 0}
 .sylshow i{color:#999;font-style:normal;font-weight:400}
 .sylshow b.gap{width:.8em}
 .flip .sylshow span{background:rgba(255,255,255,.75)}
+details.more{margin-top:14px;border:2px solid var(--steel);border-radius:12px;padding:10px 14px}
+details.more summary{cursor:pointer;font-weight:600;color:var(--emerald)}
+.ex{font-style:italic;margin:6px 0;font-size:1.05em}
+.when{font-weight:700;margin:4px 0}
+.code{font-size:2.2em;font-weight:800;letter-spacing:.2em;text-align:center;font-family:ui-monospace,Menlo,monospace;color:var(--forest);margin:8px 0}
+.tlrow{display:flex;gap:8px;align-items:center;background:#fff;border:2px solid var(--steel);border-radius:14px;padding:8px;margin-bottom:8px}
+.tlrow.right{border-color:var(--kelly);background:#e3f6e9}
+.tlrow.wrong{border-color:#e57373;background:#fdecea}
+.tlmove{display:flex;flex-direction:column;gap:4px}
+.tlmove .icon{min-height:40px;padding:2px 12px}
+.tlt{flex:1;min-width:0}
+.tlt small{display:block;color:#444}
+.pc .pw{font-weight:700;margin-top:.04in}
+.pc .pex{font-style:italic;margin-top:.04in}
 .linkbtn{border:none;background:none;min-height:0;padding:0 4px;color:var(--emerald);text-decoration:underline;font-size:inherit}
 .cimg{display:block;max-width:100%;max-height:260px;margin:12px auto 0;border-radius:10px;object-fit:contain;background:#fff}
 .flip .cimg{max-height:200px}
@@ -566,14 +580,14 @@ let view = 'home', state = {};
 function go(v, s = {}) { stopListening(); hush(); if (v !== 'create') releaseMic(); else if (recorder) { try { recorder.stop(); } catch (_) {} } view = v; state = s; render(); window.scrollTo(0, 0); }
 function goBack() {
   if (view === 'create' && state.step > 1 && state.step < 5 && !confirm('Leave without saving this card?')) return;
-  if (['create', 'study', 'quiz', 'edit', 'print'].includes(view)) go('deck', { deckId: state.deckId }); else go('home');
+  if (['create', 'study', 'quiz', 'edit', 'print', 'timeline'].includes(view)) go('deck', { deckId: state.deckId }); else go('home');
 }
 const deck = () => DB.decks.find(d => d.id === state.deckId);
 const card = id => (deck() || { cards: [] }).cards.find(c => c.id === id);
 function render() {
   document.body.classList.toggle('easy', !!DB.settings.easy);
   $('backBtn').style.visibility = view === 'home' ? 'hidden' : 'visible';
-  ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings, print: vPrint })[view]();
+  ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings, print: vPrint, timeline: vTimeline, getDeck: vGetDeck })[view]();
   hydrateImages();
 }
 
@@ -588,7 +602,8 @@ function vHome() {
       <button class="primary" onclick="signIn()">Sign in with Google</button>
       ${signInError ? `<div class="msg try">${esc(signInError)}</div>` : ''}</div>`;
   if (user) h += `<p class="muted" style="margin-top:0">☁️ Signed in as ${esc(user.displayName || user.email)}${cloudError ? ' · <b>Can\'t reach your account right now. Decks are saved on this device.</b>' : ''}</p>`;
-  h += `<button class="primary big" onclick="go('newDeck')">＋ New deck</button>`;
+  h += `<button class="primary big" onclick="go('newDeck')">＋ New deck</button>
+    <button class="big mt" onclick="go('getDeck')">🔗 Get a deck from my teacher</button>`;
   if (memOnly) h += `<div class="msg try">This browser can't save right now. Use 💾 Save backup file on each deck to keep them.</div>`;
   if (!DB.decks.length) h += `<div class="panel mt center"><p>No decks yet.</p><p class="muted">Make a deck for each class, like “Biology – Cells.”</p></div>`;
   Object.keys(bySub).sort().forEach(s => {
@@ -630,24 +645,36 @@ function createDeck() {
 function vDeck() {
   const d = deck(); if (!d) return go('home');
   $('title').textContent = d.name;
-  const st = d.cards.filter(c => c.star).length;
+  const st = d.cards.filter(c => c.star).length, dated = d.cards.filter(c => yearVal(c.when) !== null).length;
   let h = `<div class="panel"><div class="muted">${esc(d.subject)} · ${d.cards.length} card${d.cards.length === 1 ? '' : 's'}</div>
     <button class="primary big mt" onclick="go('create',{deckId:'${d.id}',step:1,term:''})">＋ Add a card</button>
     <div class="row mt">
       <button class="grow" ${d.cards.length ? '' : 'disabled'} onclick="startStudy(false)">🃏 Study</button>
-      <button class="grow" ${d.cards.length >= 2 ? '' : 'disabled'} onclick="startQuiz()">🎧 Listen &amp; match</button>
+      <button class="grow" ${d.cards.length >= 2 ? '' : 'disabled'} onclick="startQuiz(false)">🎧 Hear word → pick meaning</button>
+    </div>
+    <div class="row mt">
+      <button class="grow" ${d.cards.length >= 2 ? '' : 'disabled'} onclick="startQuiz(true)">🔁 Hear meaning → pick word</button>
+      <button class="grow" ${dated >= 3 ? '' : 'disabled'} onclick="startTimeline()">📅 Timeline</button>
     </div>
     ${st ? `<button class="big mt" onclick="startStudy(true)">⭐ Practice starred (${st})</button>` : ''}
-    ${d.cards.length < 2 ? `<p class="muted">Add at least 2 cards to play Listen &amp; match.</p>` : ''}</div>`;
+    ${d.cards.length < 2 ? `<p class="muted">Add at least 2 cards to play the listening games.</p>` : ''}
+    ${dated < 3 ? `<p class="muted">📅 To play Timeline, add a year or date to at least 3 cards (under “➕ More” on a card).</p>` : ''}</div>`;
   h += `<div class="panel"><b>Cards</b>`;
   if (!d.cards.length) h += `<p class="muted">No cards yet.</p>`;
   d.cards.forEach(c => {
     h += `<div class="cardrow">
       <button class="icon" aria-label="Hear ${esc(c.term)}" onclick="speakCard('${c.id}','term')">🔊</button>
-      <div class="t"><b>${esc(c.term)}${c.imgId ? ' 🖼️' : ''}</b><small>${esc(c.def)}</small></div>
+      <div class="t"><b>${esc(c.term)}${c.imgId ? ' 🖼️' : ''}${c.when ? ` <span class="muted" style="font-weight:400">📅 ${esc(c.when)}</span>` : ''}</b><small>${esc(c.def)}</small></div>
       <button class="star" aria-label="Star" onclick="toggleStar('${c.id}')">${c.star ? '⭐' : '☆'}</button>
       <button class="icon" aria-label="Edit" onclick="go('edit',{deckId:'${d.id}',cardId:'${c.id}'})">✏️</button></div>`;
   });
+  if (isTeacher()) h += `</div><div class="panel"><b>🔗 Share with students</b>
+    ${d.shareCode ? `<p style="margin:6px 0 0">Students tap <b>Get a deck from my teacher</b> and type:</p><div class="code">${esc(d.shareCode)}</div>
+      <button onclick="shareDeck()">🔄 Update the shared copy</button>
+      <p class="muted">After you change this deck, tap Update. Students who already copied it keep their own copy.</p>`
+    : `<p class="muted" style="margin:6px 0 10px">Get a short code students can type to copy this deck into their own collection.</p>
+      <button class="primary" onclick="shareDeck()">Get a share code</button>`}
+    ${state.shareMsg ? `<div class="msg info">${esc(state.shareMsg)}</div>` : ''}`;
   h += `</div><div class="panel"><b>🎨 Card style</b> <span class="muted">${esc(themeOf(d).name)}</span>${swatchesHTML(themeOf(d).id, 'setTheme')}</div>
     <div class="row"><button ${d.cards.length ? '' : 'disabled'} onclick="go('print',{deckId:'${d.id}',layout:'fold',starredOnly:false,saveInk:false})">🖨 Print &amp; cut</button>
     <button onclick="exportDeck()">💾 Save backup file</button><button class="danger" onclick="deleteDeck()">🗑 Delete deck</button></div>`;
@@ -740,6 +767,7 @@ function vCreate() {
         <button class="grow" onclick="speak($('def').value.trim())">🔊 Read it to me</button></div>
       <div id="defMsg">${srBroken ? KEYBOARD_TIP : ''}</div>
       ${picUI()}
+      ${moreUI(s.ex, s.when, !!(s.ex || s.when))}
       <button class="primary big mt" onclick="saveCard()">✅ Save card</button></div>`;
   }
   if (s.step === 5) {
@@ -893,6 +921,8 @@ function saveCard() {
   if (!def) { $('defMsg').innerHTML = `<div class="msg try">Add what the word means first.</div>`; $('def').focus(); return; }
   const c = { id: uid(), term: state.term, def, star: !!state.star, created: Date.now() };
   if (state.sylEdited && state.syl) c.syl = state.syl;
+  const ex = ($('ex') && $('ex').value.trim()) || '', when = ($('when') && $('when').value.trim()) || '';
+  if (ex) c.ex = ex; if (when) c.when = when;
   const d = deck(); d.cards.push(c);
   if (state.img) { c.imgId = uid(); putImage(c.imgId, state.img).then(ok => { if (ok) { c.imgUp = true; save(d); } }); }
   save(d); state.step = 5; state.img = null; render();
@@ -920,6 +950,7 @@ function vEdit() {
       <button class="grow" onclick="speak($('edef').value.trim())">🔊 Read it to me</button></div>
     <div id="defMsg">${srBroken ? KEYBOARD_TIP : ''}</div>
     ${picUI()}
+    ${moreUI(state.ex === undefined ? c.ex : state.ex, state.when === undefined ? c.when : state.when, !!(c.ex || c.when))}
     <button class="primary big mt" onclick="saveEdit()">Save changes</button>
     <button class="big mt danger" onclick="deleteCard()">🗑 Delete card</button></div>`;
 }
@@ -928,6 +959,9 @@ function saveEdit() {
   if (!t || !d) { $('defMsg').innerHTML = `<div class="msg try">The word and definition can't be empty.</div>`; return; }
   const sy = $('esyl').value.trim().replace(/\s*-\s*/g, '-');
   c.term = t; c.def = d;
+  const ex = $('ex').value.trim(), when = $('when').value.trim();
+  if (ex) c.ex = ex; else delete c.ex;
+  if (when) c.when = when; else delete c.when;
   if (sy && lettersOf(sy) === lettersOf(t) && sy !== autoSyl(t)) c.syl = sy; else delete c.syl;
   if (state.imgChanged) {
     if (c.imgId) dropImage(c.imgId);
@@ -941,6 +975,18 @@ function deleteCard() {
   const d = deck(), gone = card(state.cardId); if (gone) dropImage(gone.imgId);
   d.cards = d.cards.filter(c => c.id !== state.cardId); save(d); go('deck', { deckId: d.id });
 }
+
+function moreUI(ex, when, open) {
+  return `<details class="more" ${open ? 'open' : ''}><summary>➕ More (optional): example sentence, year or date</summary>
+    <label for="ex">Example sentence</label>
+    <textarea id="ex" style="min-height:80px" placeholder="The reluctant puppy wouldn't go outside." oninput="state.ex=this.value">${esc(ex || '')}</textarea>
+    <div class="row mt">${!srBroken ? `<button id="exBtn" class="grow" onclick="dictate('ex','exBtn')">🎤 Talk to type</button>` : ''}
+      <button class="grow" onclick="speak($('ex').value.trim())">🔊 Read it to me</button></div>
+    <label for="when">Year or date <span class="muted" style="font-weight:400">(for the Timeline game)</span></label>
+    <input id="when" placeholder="1777   or   April 19, 1775" value="${esc(when || '')}" oninput="state.when=this.value" autocomplete="off">
+  </details>`;
+}
+const backExtras = c => `${c.when ? `<div class="when">📅 ${esc(c.when)}</div>` : ''}${c.ex ? `<div class="ex">“${esc(c.ex)}”</div>` : ''}`;
 
 /* ---------- Study (flip cards) ---------- */
 function startStudy(starredOnly) {
@@ -956,7 +1002,7 @@ function vStudy() {
   $('app').innerHTML = `<p class="center muted">Card ${s.i + 1} of ${s.list.length}</p>
     <div class="panel flip" style="${themeStyle(deck())}" role="button" tabindex="0" onclick="flipCard()">
       <div class="side">${s.flipped ? 'Definition' : 'Word'}</div>
-      <div class="txt">${esc(s.flipped ? c.def : c.term)}</div>${s.flipped ? imgTag(c.imgId) : '<div id="studySyl" class="sylshow"></div>'}
+      <div class="txt">${esc(s.flipped ? c.def : c.term)}</div>${s.flipped ? backExtras(c) + imgTag(c.imgId) : '<div id="studySyl" class="sylshow"></div>'}
       <div class="muted">Tap to flip</div></div>
     <div class="row"><button class="grow" onclick="readSide()">🔊 Read it</button>
       <button class="grow" onclick="readSide(true)">🐢 ${s.flipped ? 'Slow' : 'Syllables'}</button>
@@ -968,7 +1014,7 @@ function vStudy() {
 function readSide(slow) {
   if (view !== 'study') return; const c = card(state.list[state.i]); if (!c) return;
   if (slow && !state.flipped) return sayParts(c.term, c.syl, 'studySyl');
-  speak(state.flipped ? c.def : c.term, slow);
+  speak(state.flipped ? c.def + (c.ex ? '. Example: ' + c.ex : '') : c.term, slow);
 }
 function flipCard() { state.flipped = !state.flipped; render(); if (DB.settings.autoRead) readSide(); }
 function moveCard(n) {
@@ -979,51 +1025,59 @@ function moveCard(n) {
 }
 
 /* ---------- Listen & match (quiz) ---------- */
-function startQuiz() {
+function startQuiz(reverse) {
   const d = deck();
-  go('quiz', { deckId: d.id, order: shuffle(d.cards.map(c => c.id)), i: 0, score: 0, missed: 0 });
+  go('quiz', { deckId: d.id, order: shuffle(d.cards.map(c => c.id)), i: 0, score: 0, missed: 0, reverse: !!reverse });
   newQuestion();
 }
-function newQuestion() {
-  const s = state, d = deck(), c = card(s.order[s.i]);
-  const others = shuffle(d.cards.filter(x => x.id !== c.id && norm(x.def) !== norm(c.def))).slice(0, 3);
+function prepQuestion() {
+  const s = state, d = deck(), c = card(s.order[s.i]), key = s.reverse ? 'term' : 'def';
+  const others = shuffle(d.cards.filter(x => x.id !== c.id && norm(x[key]) !== norm(c[key]))).slice(0, 3);
   Object.assign(s, { choices: shuffle([c, ...others].map(x => x.id)), answered: null, showWord: false });
-  render(); speak(c.term);
+}
+function newQuestion() {
+  prepQuestion(); render();
+  const c = card(state.order[state.i]); speak(state.reverse ? c.def : c.term);
 }
 function vQuiz() {
   const s = state, d = deck(); if (!d) return go('home');
-  $('title').textContent = 'Listen & match';
+  $('title').textContent = s.reverse ? 'Hear meaning → pick word' : 'Hear word → pick meaning';
   if (s.i >= s.order.length) {
     const pct = s.score / s.order.length;
     $('app').innerHTML = `<div class="panel center"><div style="font-size:3em">${pct >= .8 ? '🏆' : pct >= .5 ? '🌟' : '💪'}</div>
       <div class="term">${s.score} of ${s.order.length}</div>
       <p>${pct >= .8 ? 'Amazing work!' : pct >= .5 ? 'Nice job. You\'re getting there!' : 'Good practice! Every round helps.'}</p>
       ${s.missed ? `<p class="muted">Words you missed got a ⭐ so you can practice them.</p>` : ''}
-      <button class="primary big" onclick="startQuiz()">🔁 Play again</button>
+      <button class="primary big" onclick="startQuiz(${s.reverse})">🔁 Play again</button>
+      <button class="big mt" onclick="startQuiz(${!s.reverse})">${s.reverse ? '🎧 Try: hear word → pick meaning' : '🔁 Try: hear meaning → pick word'}</button>
       ${d.cards.some(c => c.star) ? `<button class="big mt" onclick="startStudy(true)">⭐ Practice starred</button>` : ''}
       <button class="big mt" onclick="go('deck',{deckId:'${d.id}'})">Back to deck</button></div>`;
     return;
   }
-  const c = card(s.order[s.i]);
-  let h = `<p class="center muted">Question ${s.i + 1} of ${s.order.length} · Score ${s.score}</p>
-    <div class="panel center">
-      <button class="primary big" onclick="speakCard('${c.id}','term')">🔊 Play the word</button>
+  if (!s.choices) prepQuestion();
+  const c = card(s.order[s.i]), side = s.reverse ? 'term' : 'def';
+  let h = `<p class="center muted">Question ${s.i + 1} of ${s.order.length} · Score ${s.score}</p><div class="panel center">`;
+  if (!s.reverse) h += `<button class="primary big" onclick="speakCard('${c.id}','term')">🔊 Play the word</button>
       <div class="row mt"><button class="grow" onclick="sayParts(card('${c.id}').term,card('${c.id}').syl,state.showWord||state.answered?'quizSyl':null)">🐢 Syllables</button>
         <button class="grow" onclick="state.showWord=!state.showWord;render()">${s.showWord ? '🙈 Hide word' : '👀 Show word'}</button></div>
-      ${s.showWord || s.answered ? `<div class="term">${esc(c.term)}</div><div id="quizSyl" class="sylshow"></div>` : ''}
-    </div>
-    <p><b>Which definition matches?</b> <span class="muted">Tap 🔊 to hear an answer.</span></p>`;
+      ${s.showWord || s.answered ? `<div class="term">${esc(c.term)}</div><div id="quizSyl" class="sylshow"></div>` : ''}`;
+  else h += `<button class="primary big" onclick="speakCard('${c.id}','def')">🔊 Play the meaning</button>
+      <div class="row mt"><button class="grow" onclick="speak(card('${c.id}').def,true)">🐢 Slow</button>
+        <button class="grow" onclick="state.showWord=!state.showWord;render()">${s.showWord ? '🙈 Hide meaning' : '👀 Show meaning'}</button></div>
+      ${s.showWord || s.answered ? `<p style="font-size:1.15em;font-weight:600;margin:12px 0 0">${esc(c.def)}</p>` : ''}`;
+  h += `</div><p><b>${s.reverse ? 'Which word matches?' : 'Which definition matches?'}</b> <span class="muted">Tap 🔊 to hear an answer.</span></p>`;
   s.choices.forEach((id, n) => {
     const x = card(id);
     let cls = '';
     if (s.answered) { if (id === c.id) cls = 'right'; else if (id === s.answered) cls = 'wrong'; }
-    h += `<div class="choice"><button class="icon" aria-label="Hear answer ${n + 1}" onclick="speakCard('${id}','def')">🔊</button>
-      <button class="ans ${cls}" ${s.answered ? 'disabled style="opacity:1"' : ''} onclick="answer('${id}')">${esc(x.def)}</button></div>`;
+    h += `<div class="choice"><button class="icon" aria-label="Hear answer ${n + 1}" onclick="speakCard('${id}','${side}')">🔊</button>
+      <button class="ans ${cls}" ${s.answered ? 'disabled style="opacity:1"' : ''} onclick="answer('${id}')"${s.reverse ? ' style="font-weight:700"' : ''}>${esc(x[side])}</button></div>`;
   });
   if (s.answered) {
     const ok = s.answered === c.id;
-    h += `<div class="msg ${ok ? 'good' : 'try'}">${ok ? '✅ Correct!' : `Not quite. The green one matches “${esc(c.term)}.” It's starred ⭐ for practice.`}</div>${imgTag(c.imgId)}
-      <button class="primary big" onclick="state.i++;state.i<state.order.length?newQuestion():render()">${s.i < s.order.length - 1 ? 'Next →' : 'See my score'}</button>`;
+    h += `<div class="msg ${ok ? 'good' : 'try'}">${ok ? '✅ Correct!' : s.reverse ? `Not quite. The answer is “${esc(c.term)}.” It's starred ⭐ for practice.` : `Not quite. The green one matches “${esc(c.term)}.” It's starred ⭐ for practice.`}</div>
+      <div class="center">${backExtras(c)}</div>${imgTag(c.imgId)}
+      <button class="primary big mt" onclick="state.i++;state.i<state.order.length?newQuestion():render()">${s.i < s.order.length - 1 ? 'Next →' : 'See my score'}</button>`;
   }
   $('app').innerHTML = h;
 }
@@ -1035,6 +1089,116 @@ function answer(id) {
   hush(); render();
 }
 
+/* ---------- Timeline ---------- */
+// Turns "1777", "April 19, 1775" or "490 BC" into a number for ordering. Returns null if there's no year.
+function yearVal(w) {
+  if (!w) return null;
+  const s = String(w).toLowerCase(), nums = [...s.matchAll(/\d+/g)].map(m => m[0]);
+  if (!nums.length) return null;
+  const yStr = nums.find(n => n.length >= 3) || nums[nums.length - 1];
+  let v = /\bb\.?\s?c\.?e?\.?(\s|$)/.test(s + ' ') ? -Number(yStr) : Number(yStr);
+  const mo = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].findIndex(m => s.includes(m));
+  if (mo >= 0) { v += (mo + 1) / 13; const day = nums.find(n => n !== yStr && n.length <= 2); if (day) v += Number(day) / (13 * 32); }
+  return v;
+}
+function startTimeline() {
+  const d = deck(), dated = shuffle(d.cards.filter(c => yearVal(c.when) !== null)).slice(0, 8);
+  let items = dated.map(c => c.id);
+  const inOrder = a => a.every((id, i) => !i || yearVal(card(id).when) >= yearVal(card(a[i - 1]).when));
+  for (let k = 0; k < 20 && inOrder(items); k++) items = shuffle(items);
+  go('timeline', { deckId: d.id, items, checked: false, done: false });
+}
+function vTimeline() {
+  const s = state, d = deck(); if (!d) return go('home');
+  $('title').textContent = 'Timeline';
+  const vals = s.items.map(id => yearVal(card(id).when)), sorted = [...vals].sort((a, b) => a - b);
+  const ok = vals.map((v, i) => v === sorted[i]), nOk = ok.filter(Boolean).length, all = nOk === s.items.length;
+  let h = `<div class="panel"><b>📅 Put them in order</b><p class="muted" style="margin:4px 0 0">Oldest at the top, newest at the bottom. Use ▲ ▼ to move a card.</p></div>`;
+  s.items.forEach((id, i) => {
+    const c = card(id), cls = s.checked ? (ok[i] ? 'right' : 'wrong') : '';
+    const showYear = s.done || (s.checked && (ok[i] || all));
+    h += `<div class="tlrow ${cls}"><div class="tlmove">
+        <button class="icon" ${i ? '' : 'disabled'} aria-label="Move up" onclick="tlMove(${i},-1)">▲</button>
+        <button class="icon" ${i < s.items.length - 1 ? '' : 'disabled'} aria-label="Move down" onclick="tlMove(${i},1)">▼</button></div>
+      <button class="icon" aria-label="Hear ${esc(c.term)}" onclick="speakCard('${id}','term')">🔊</button>
+      <div class="tlt"><b>${esc(c.term)}</b>${showYear ? `<small>📅 ${esc(c.when)}</small>` : ''}</div></div>`;
+  });
+  if (!s.checked) h += `<button class="primary big mt" onclick="state.checked=true;render()">✓ Check my order</button>`;
+  else if (all) h += `<div class="msg good">🎉 Perfect order!</div><button class="primary big" onclick="startTimeline()">🔁 Play again</button>`;
+  else h += `<div class="msg try">${nOk} of ${s.items.length} are in the right spot. The green ones are right.</div>
+    <button class="primary big" onclick="state.checked=false;render()">Keep trying</button>
+    <button class="big mt" onclick="tlShow()">Show me the order</button>`;
+  h += `<button class="big mt" onclick="go('deck',{deckId:'${d.id}'})">Back to deck</button>`;
+  $('app').innerHTML = h;
+}
+function tlMove(i, dir) {
+  const a = state.items, j = i + dir; if (j < 0 || j >= a.length) return;
+  [a[i], a[j]] = [a[j], a[i]]; state.checked = false; render();
+}
+function tlShow() { state.items.sort((a, b) => yearVal(card(a).when) - yearVal(card(b).when)); state.checked = true; state.done = true; render(); }
+
+/* ---------- Teacher decks (share codes) ----------
+   A teacher (@hill-murray.org) publishes a copy of a deck at shared/<CODE>.
+   Students type the code to copy it into their own decks. */
+const isTeacher = () => !!(user && /@hill-murray\.org$/i.test(user.email || ''));
+const CODE_CH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+async function shareDeck() {
+  const d = deck(); if (!isTeacher() || !window.FB) return;
+  state.shareMsg = 'Sharing…'; render();
+  try {
+    let code = d.shareCode;
+    if (!code) {
+      for (let k = 0; k < 6 && !code; k++) {
+        const c = Array.from({ length: 6 }, () => CODE_CH[Math.floor(Math.random() * CODE_CH.length)]).join('');
+        if (!(await FB.get('shared/' + c))) code = c;
+      }
+    }
+    const cards = [];
+    for (const c of d.cards) {
+      const x = { term: c.term, def: c.def, created: c.created || 0 };
+      if (c.syl) x.syl = c.syl; if (c.ex) x.ex = c.ex; if (c.when) x.when = c.when;
+      if (c.imgId) { const im = await getImage(c.imgId); if (im) x.img = im; }
+      cards.push(x);
+    }
+    await FB.set('shared/' + code, { owner: user.uid, teacher: user.displayName || user.email, name: d.name, subject: d.subject, theme: d.theme || 'mint', cards, updatedAt: Date.now() });
+    d.shareCode = code; save(d);
+    state.shareMsg = '✅ Shared! Students can use the code now.';
+  } catch (e) { state.shareMsg = 'Sharing didn\'t work. (' + (e.code || e.message) + ')'; }
+  if (view === 'deck') render();
+}
+function vGetDeck() {
+  $('title').textContent = 'Get a deck from my teacher';
+  if (!user) {
+    $('app').innerHTML = `<div class="panel"><b>Sign in first</b><p class="muted">Sign in with your school account to get a deck from your teacher.</p>
+      ${window.FB ? `<button class="primary" onclick="signIn()">Sign in with Google</button>` : ''}</div>`;
+    return;
+  }
+  $('app').innerHTML = `<div class="panel"><label for="gcode">Type the code your teacher gave you</label>
+    <input id="gcode" class="code" style="font-size:2em" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123"
+      onkeydown="if(event.key==='Enter')getDeck()">
+    <button class="primary big mt" onclick="getDeck()">📥 Get the deck</button><div id="gmsg"></div></div>`;
+  $('gcode').focus();
+}
+async function getDeck() {
+  const code = $('gcode').value.toUpperCase().replace(/[^A-Z0-9]/g, ''), m = $('gmsg');
+  if (code.length < 4) { m.innerHTML = `<div class="msg try">Type the whole code.</div>`; return; }
+  m.innerHTML = `<div class="msg info">Looking for the deck…</div>`;
+  let sh;
+  try { sh = await FB.get('shared/' + code); } catch (e) { m.innerHTML = `<div class="msg try">Couldn't look it up. (${esc(e.code || e.message)})</div>`; return; }
+  if (!sh || !sh.cards) { m.innerHTML = `<div class="msg try">No deck has the code <b>${esc(code)}</b>. Check the letters and try again.</div>`; return; }
+  if (DB.decks.some(d => d.fromCode === code) && !confirm('You already have this deck. Get another fresh copy?')) return;
+  const nd = { id: uid(), name: String(sh.name || 'Teacher deck'), subject: String(sh.subject || 'Other'), theme: THEMES.some(t => t.id === sh.theme) ? sh.theme : 'mint', fromCode: code, cards: [] };
+  (Array.isArray(sh.cards) ? sh.cards : Object.values(sh.cards)).forEach(c => {
+    if (!c || !c.term) return;
+    const n = { id: uid(), term: String(c.term), def: String(c.def || ''), star: false, created: c.created || Date.now() };
+    if (c.syl) n.syl = c.syl; if (c.ex) n.ex = c.ex; if (c.when) n.when = c.when;
+    if (typeof c.img === 'string' && c.img.startsWith('data:image/')) { n.imgId = uid(); putImage(n.imgId, c.img).then(ok => { if (ok) { n.imgUp = true; save(nd); } }); }
+    nd.cards.push(n);
+  });
+  DB.decks.push(nd); save(nd);
+  go('deck', { deckId: nd.id });
+}
+
 /* ---------- Print & cut ---------- */
 const sizeT = t => t.length > 22 ? 'xs' : t.length > 13 ? 's' : '';
 const sizeD = t => t.length > 220 ? 'xs' : t.length > 110 ? 's' : '';
@@ -1044,7 +1208,11 @@ function vPrint() {
   const cards = d.cards.filter(c => !s.starredOnly || c.star);
   const st = themeStyle(d, s.saveInk);
   const front = c => c ? `<div class="pc" style="${st}"><div class="pt ${sizeT(c.term)}">${esc(c.term)}</div><div class="tag">${esc(d.subject)} · ${esc(d.name)}</div></div>` : `<div class="pc empty"></div>`;
-  const back = c => c ? `<div class="pc" style="${st}">${imgTag(c.imgId, 'pimg')}<div class="pd ${c.imgId ? (sizeD(c.def) ? 'xs' : 's') : sizeD(c.def)}">${esc(c.def)}</div></div>` : `<div class="pc empty"></div>`;
+  const back = c => {
+    if (!c) return `<div class="pc empty"></div>`;
+    const len = c.def + (c.ex || '') + (c.when || ''), sz = c.imgId || c.ex ? (sizeD(len) ? 'xs' : 's') : sizeD(len);
+    return `<div class="pc" style="${st}">${imgTag(c.imgId, 'pimg')}<div class="pd ${sz}">${esc(c.def)}${c.when ? `<div class="pw">${esc(c.when)}</div>` : ''}${c.ex ? `<div class="pex">“${esc(c.ex)}”</div>` : ''}</div></div>`;
+  };
   let sheets = '';
   if (s.layout === 'fold') {
     for (let i = 0; i < cards.length; i += 4) {
@@ -1154,6 +1322,7 @@ $('importFile').addEventListener('change', e => {
       const nd = { id: uid(), name: String(d.name || 'Imported deck'), subject: String(d.subject || 'Other'), theme: THEMES.some(t => t.id === d.theme) ? d.theme : 'mint',
         cards: d.cards.filter(c => c && c.term).map(c => {
           const n = { id: uid(), term: String(c.term), def: String(c.def || ''), star: !!c.star, created: c.created || Date.now() };
+          if (c.syl) n.syl = String(c.syl); if (c.ex) n.ex = String(c.ex); if (c.when) n.when = String(c.when);
           if (typeof c.img === 'string' && c.img.startsWith('data:image/')) { n.imgId = uid(); putImage(n.imgId, c.img).then(ok => { if (ok) { n.imgUp = true; save(nd); } }); }
           return n;
         }) };

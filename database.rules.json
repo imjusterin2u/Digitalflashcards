@@ -5,6 +5,13 @@
         ".read": "auth != null && auth.uid === $uid && auth.token.email_verified === true && (auth.token.email.endsWith('@hmstudents.org') || auth.token.email.endsWith('@hill-murray.org'))",
         ".write": "auth != null && auth.uid === $uid && auth.token.email_verified === true && (auth.token.email.endsWith('@hmstudents.org') || auth.token.email.endsWith('@hill-murray.org'))"
       }
+    },
+    "shared": {
+      "$code": {
+        ".read": "auth != null && auth.token.email_verified === true && (auth.token.email.endsWith('@hmstudents.org') || auth.token.email.endsWith('@hill-murray.org'))",
+        ".write": "auth != null && auth.token.email_verified === true && auth.token.email.endsWith('@hill-murray.org') && (!data.exists() || data.child('owner').val() === auth.uid)",
+        ".validate": "newData.child('owner').val() === auth.uid"
+      }
     }
   }
 }
