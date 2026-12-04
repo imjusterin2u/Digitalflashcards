@@ -10,3 +10,5 @@ The same code runs on both; `firebase-bundle.js` picks the project from the web 
 
 Every change pushed to `main` publishes to both Firebase projects automatically (see `.github/workflows/firebase-hosting-merge.yml`).
 GitHub Pages and the Google Arcade mirror this repo too.
+
+School project connected Dec 3, 2026.
