@@ -514,7 +514,7 @@ function vHome() {
       ${signInError ? `<div class="msg try">${esc(signInError)}</div>` : ''}</div>`;
   if (user) h += `<p class="muted" style="margin-top:0">☁️ Signed in as ${esc(user.displayName || user.email)}${cloudError ? ' · <b>Can\'t reach your account right now. Decks are saved on this device.</b>' : ''}</p>`;
   h += `<button class="primary big" onclick="go('newDeck')">＋ New deck</button>`;
-  if (memOnly) h += `<div class="msg try">This browser can't save right now. Use 📤 Export to keep your decks.</div>`;
+  if (memOnly) h += `<div class="msg try">This browser can't save right now. Use 💾 Save backup file on each deck to keep them.</div>`;
   if (!DB.decks.length) h += `<div class="panel mt center"><p>No decks yet.</p><p class="muted">Make a deck for each class, like “Biology – Cells.”</p></div>`;
   Object.keys(bySub).sort().forEach(s => {
     h += `<div class="subject">${esc(s)}</div>`;
@@ -523,7 +523,7 @@ function vHome() {
       h += `<div class="deck" role="button" tabindex="0" onclick="go('deck',{deckId:'${d.id}'})"><span class="name">${esc(d.name)}</span><span class="count">${d.cards.length} card${d.cards.length === 1 ? '' : 's'}${st ? ` · ⭐${st}` : ''}</span></div>`;
     });
   });
-  h += `<hr><button onclick="$('importFile').click()">📥 Import a deck</button>`;
+  h += `<hr><button onclick="$('importFile').click()">📥 Open a backup file</button>`;
   $('app').innerHTML = h;
 }
 
@@ -575,7 +575,7 @@ function vDeck() {
   });
   h += `</div><div class="panel"><b>🎨 Card style</b> <span class="muted">${esc(themeOf(d).name)}</span>${swatchesHTML(themeOf(d).id, 'setTheme')}</div>
     <div class="row"><button ${d.cards.length ? '' : 'disabled'} onclick="go('print',{deckId:'${d.id}',layout:'fold',starredOnly:false,saveInk:false})">🖨 Print &amp; cut</button>
-    <button onclick="exportDeck()">📤 Export deck</button><button class="danger" onclick="deleteDeck()">🗑 Delete deck</button></div>`;
+    <button onclick="exportDeck()">💾 Save backup file</button><button class="danger" onclick="deleteDeck()">🗑 Delete deck</button></div>`;
   $('app').innerHTML = h;
 }
 function speakCard(id, side) { const c = card(id); if (c) speak(side === 'term' ? c.term : c.def); }
@@ -1001,7 +1001,7 @@ function vSettings() {
     ${user ? `<p>☁️ Signed in as <b>${esc(user.email || user.displayName)}</b>. Your decks save to your account automatically.</p><button onclick="signOutNow()">Sign out</button>`
       : window.FB ? `<p class="muted">Decks are only saved on this device. Sign in to save them to your account.</p><button class="primary" onclick="signIn()">Sign in with Google</button>`
       : `<p class="muted">Decks are saved in this browser on this device.</p>`}
-    <p class="muted">You can also use 📤 Export on a deck to keep a backup file.</p></div>`;
+    <p class="muted">You can also use 💾 Save backup file on a deck to keep a copy.</p></div>`;
 }
 function micTest() {
   const out = $('micOut');
@@ -1030,10 +1030,20 @@ async function exportDeck() {
   const d = deck();
   const out = { ...d, cards: [] };
   for (const c of d.cards) { const x = { ...c }; delete x.imgUp; if (c.imgId) x.img = await getImage(c.imgId); out.cards.push(x); }
-  const blob = new Blob([JSON.stringify({ app: 'say-it-flashcards', version: 2, deck: out }, null, 2)], { type: 'application/json' });
+  const name = (d.subject + ' - ' + d.name).replace(/[^\w\- ]+/g, '').trim() + ' (Say It deck).json';
+  const text = JSON.stringify({ app: 'say-it-flashcards', version: 2, deck: out });
+  // On iPads, use the Share sheet so it can be saved to Files instead of opening as text
+  try {
+    const file = new File([text], name, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] }) && 'ontouchend' in document) {
+      await navigator.share({ files: [file], title: d.name });
+      return;
+    }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const blob = new Blob([text], { type: 'application/octet-stream' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = (d.subject + ' - ' + d.name).replace(/[^\w\- ]+/g, '').trim() + '.json';
+  a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
