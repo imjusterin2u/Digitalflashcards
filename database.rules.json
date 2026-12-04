@@ -21,6 +21,12 @@
           ".write": "auth != null && auth.uid === $sid && auth.token.email_verified === true && (auth.token.email.endsWith('@hmstudents.org') || auth.token.email.endsWith('@hill-murray.org')) && root.child('shared').child($code).exists()"
         }
       }
+    },
+    "dict": {
+      ".read": "auth != null && auth.token.email_verified === true && (auth.token.email.endsWith('@hmstudents.org') || auth.token.email.endsWith('@hill-murray.org'))",
+      "$word": {
+        ".write": "auth != null && auth.token.email_verified === true && auth.token.email.endsWith('@hill-murray.org')"
+      }
     }
   }
 }

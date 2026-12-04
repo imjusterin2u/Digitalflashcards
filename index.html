@@ -180,12 +180,12 @@ details.opts[open] > summary::after{content:' ▾'}
 <script>
 /* ---------- Storage ---------- */
 const KEY = 'sayit-flashcards-v1';
-let DB = { decks: [], settings: { rate: 0.9, voiceURI: '', easy: false, autoRead: true } };
+let DB = { decks: [], dict: {}, settings: { rate: 0.9, voiceURI: '', easy: false, autoRead: true } };
 let memOnly = false;
 function load() {
   try {
     const s = localStorage.getItem(KEY);
-    if (s) { const d = JSON.parse(s); DB.decks = d.decks || []; Object.assign(DB.settings, d.settings || {}); }
+    if (s) { const d = JSON.parse(s); DB.decks = d.decks || []; DB.dict = d.dict || {}; Object.assign(DB.settings, d.settings || {}); }
   } catch (e) { memOnly = true; }
 }
 function saveLocal() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { memOnly = true; } }
@@ -227,7 +227,7 @@ async function pushCloud() {
   const t0 = Date.now(), decks = {};
   DB.decks.forEach(d => decks[d.id] = d);
   try {
-    await FB.update('users/' + user.uid, { decks, settings: DB.settings, email: user.email || '', updatedAt: t0 });
+    await FB.update('users/' + user.uid, { decks, dict: DB.dict || {}, settings: DB.settings, email: user.email || '', updatedAt: t0 });
     DB.lastSync = t0; saveLocal(); setSync('saved');
   } catch (e) { console.warn(e); setSync('error'); }
 }
@@ -254,6 +254,7 @@ async function syncFromCloud() {
   Object.values(byId).forEach(d => merged.push(d));
   DB.decks = merged;
   if (val && val.settings && DB.owner === user.uid) Object.assign(DB.settings, val.settings);
+  DB.dict = Object.assign({}, (val && val.dict) || {}, DB.owner === user.uid ? DB.dict || {} : {});
   DB.owner = user.uid;
   cloudReady = true; saveLocal(); pushCloud(); uploadPendingImages();
   if (SAFE_RERENDER.includes(view)) render();
@@ -284,7 +285,7 @@ function startCloud() {
       await FB.signOut(); return;
     }
     user = u; cloudReady = false;
-    if (u) { setSync('saving'); await syncFromCloud(); }
+    if (u) { setSync('saving'); await syncFromCloud(); loadSchoolDict(); }
     else setSync('off');
     if (SAFE_RERENDER.includes(view)) render();
   });
@@ -370,7 +371,72 @@ function syllabifyWord(word) {
   parts.push(word.slice(last));
   return parts.join('-');
 }
-const autoSyl = term => String(term || '').trim().split(/\s+/).map(syllabifyWord).join(' ');
+/* ---------- Word fixes (custom dictionary) ----------
+   When someone fixes a word's syllables or sound, it's remembered by word (lowercase letters as the key):
+   a student's fixes go in their own list (DB.dict, saved to their account); a teacher's fixes also go in the
+   school list (dict/<word> in Firebase) that every student uses. Order: card fix → my list → school list → rules. */
+let SCHOOL_DICT = {};
+try { SCHOOL_DICT = JSON.parse(localStorage.getItem('sayit-school-dict') || '{}'); } catch (_) {}
+const dictGet = w => { const k = lettersOf(w); return (k && ((DB.dict || {})[k] || SCHOOL_DICT[k])) || null; };
+// Put the dashes from a saved pattern ("nu-cle-us") into the word as typed ("Nucleus" → "Nu-cle-us")
+function applyPattern(word, pat) {
+  let out = '', j = 0;
+  for (const ch of word) { while (pat[j] === '-') { out += '-'; j++; } out += ch; if (/[a-z0-9]/i.test(ch)) j++; }
+  return out;
+}
+function sylForWord(w) {
+  const e = dictGet(w);
+  return e && e.syl && lettersOf(e.syl) === lettersOf(w) ? applyPattern(w, e.syl) : syllabifyWord(w);
+}
+const autoSyl = term => String(term || '').trim().split(/\s+/).map(sylForWord).join(' ');
+async function loadSchoolDict() {
+  if (!window.FB || !user) return;
+  try {
+    SCHOOL_DICT = (await FB.get('dict')) || {};
+    try { localStorage.setItem('sayit-school-dict', JSON.stringify(SCHOOL_DICT)); } catch (_) {}
+    if (view === 'settings') render();
+  } catch (_) {}
+}
+function setDict(key, field, val, word) {
+  if (!key) return;
+  DB.dict = DB.dict || {};
+  const e = { ...(DB.dict[key] || {}) };
+  if (val) e[field] = val; else delete e[field];
+  e.w = word;
+  if (e.syl || e.say) DB.dict[key] = e; else delete DB.dict[key];
+  if (isTeacher() && window.FB) {
+    const se = { ...(SCHOOL_DICT[key] || {}) };
+    if (val) se[field] = val; else delete se[field];
+    Object.assign(se, { w: word, by: user.email, at: Date.now() });
+    const keep = se.syl || se.say;
+    if (keep) SCHOOL_DICT[key] = se; else delete SCHOOL_DICT[key];
+    try { localStorage.setItem('sayit-school-dict', JSON.stringify(SCHOOL_DICT)); } catch (_) {}
+    FB.set('dict/' + key, keep ? se : null).catch(e2 => console.warn('dict', e2));
+  }
+  save();
+}
+// Remember fixed syllables word by word (a fix that matches the built-in rules removes the saved fix)
+function learnSyl(term, syl) {
+  const ws = String(term).trim().split(/\s+/), ss = String(syl).trim().split(/\s+/);
+  if (ws.length !== ss.length) return;
+  ws.forEach((w, i) => {
+    const k = lettersOf(w); if (!k || lettersOf(ss[i]) !== k) return;
+    const pat = ss[i].toLowerCase(), built = syllabifyWord(w).toLowerCase();
+    setDict(k, 'syl', pat === built ? null : pat, w.toLowerCase());
+  });
+}
+// Remember how a word should sound
+function learnSay(term, say) {
+  const ws = String(term).trim().split(/\s+/), ss = String(say || '').trim().split(/\s+/).filter(Boolean);
+  if (!ss.length) return;
+  if (ws.length === ss.length) ws.forEach((w, i) => setDict(lettersOf(w), 'say', ss[i].toLowerCase(), w.toLowerCase()));
+  else setDict(lettersOf(term), 'say', ss.join(' ').toLowerCase(), String(term).toLowerCase());
+}
+function removeWordFix(key, school) {
+  if (DB.dict) delete DB.dict[key];
+  if (school && isTeacher() && window.FB) { delete SCHOOL_DICT[key]; FB.set('dict/' + key, null).catch(() => {}); try { localStorage.setItem('sayit-school-dict', JSON.stringify(SCHOOL_DICT)); } catch (_) {} }
+  save(); render();
+}
 const lettersOf = t => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 function sylText(term, syl) { return syl && lettersOf(syl) === lettersOf(term) ? syl : autoSyl(term); }
 function sylWords(term, syl) { return sylText(term, syl).split(/\s+/).filter(Boolean).map(w => w.split('-').filter(Boolean)); }
@@ -396,7 +462,17 @@ function speakablePart(p, last, next, first) {
   const NAME = { e: 'ee', i: pre ? 'y' : 'eye', o: 'oh', u: pre ? 'oo' : 'you', y: pre ? 'y' : 'why' };
   return pre + NAME[v];
 }
-const sayText = (term, syl, say) => say ? say : sylWords(term, syl).map(ws => ws.map((p, i) => speakablePart(p, i === ws.length - 1 && ws.length > 1, ws[i + 1], i === 0)).join('-')).join(' ');
+function sayText(term, syl, say) {
+  if (say) return say;
+  const words = String(term || '').trim().split(/\s+/), whole = words.length > 1 ? dictGet(term) : null;
+  if (whole && whole.say) return whole.say;
+  return sylWords(term, syl).map((ws, wi) => {
+    const e = words[wi] ? dictGet(words[wi]) : null;
+    if (e && e.say && !syl) return e.say;
+    if (e && e.say && syl && sylWords(words[wi], null).flat().join('-') === ws.join('-')) return e.say;
+    return ws.map((p, i) => speakablePart(p, i === ws.length - 1 && ws.length > 1, ws[i + 1], i === 0)).join('-');
+  }).join(' ');
+}
 // Says the word one syllable at a time (lighting each one up), then the whole word.
 // "say" (optional) is how each part should sound, like my-toe-kon-dree-uh; the screen still shows the real spelling.
 function sayParts(term, syl, elId, say) {
@@ -913,13 +989,15 @@ function fixSyl() {
   const v = prompt('Type the syllables with dashes between them, like pho-to-syn-the-sis', sylText(state.term, state.syl));
   if (v === null || !v.trim()) return;
   if (lettersOf(v) !== lettersOf(state.term)) { alert('The letters need to match the word "' + state.term + '". Just add dashes between the syllables.'); return; }
-  state.syl = v.trim().replace(/\s*-\s*/g, '-'); state.sylEdited = true; state.say = ''; render();
+  state.syl = v.trim().replace(/\s*-\s*/g, '-'); state.sylEdited = true; state.say = '';
+  learnSyl(state.term, state.syl); render();
   sayParts(state.term, state.syl, 'sylShow');
 }
 function fixSay() {
   const v = prompt('Type how each part should sound, with dashes between parts.\nExample for mitochondria: my-toe-kon-dree-uh', sayText(state.term, state.syl, state.say));
   if (v === null) return;
   state.say = v.trim() && v.trim() !== sayText(state.term, state.syl) ? v.trim().replace(/\s*-\s*/g, '-') : '';
+  if (state.say) { learnSay(state.term, state.say); if (sayText(state.term, state.syl) === state.say) state.say = ''; }
   sayParts(state.term, state.syl, 'sylShow', state.say);
 }
 function toStep3() { Object.assign(state, { step: 3, tries: 0, status: '', heard: '', listening: false, mode: srBroken ? fallbackMode() : 'speech', rec: 'idle', said: '', typed: 0 }); render(); }
@@ -1050,8 +1128,8 @@ function saveCard() {
   if (!def && !hand) { $('defMsg').innerHTML = `<div class="msg try">${state.defMode === 'write' ? 'Write' : 'Add'} what the word means first.</div>`; return; }
   const c = { id: uid(), term: state.term, def, star: !!state.star, created: Date.now() };
   if (hand) { c.hand = uid(); putImage(c.hand, hand).then(ok => { if (ok) { c.handUp = true; save(deck()); } }); }
-  if (state.sylEdited && state.syl) c.syl = state.syl;
-  if (state.say) c.say = state.say;
+  if (state.sylEdited && state.syl && state.syl !== autoSyl(state.term)) c.syl = state.syl;
+  if (state.say && state.say !== sayText(state.term, c.syl)) c.say = state.say;
   const ex = ($('ex') && $('ex').value.trim()) || '', when = ($('when') && $('when').value.trim()) || '';
   if (ex) c.ex = ex; if (when) c.when = when;
   const d = deck(); d.cards.push(c);
@@ -1101,13 +1179,15 @@ function saveEdit() {
   if (!t || (!d && !keepsHand)) { $('defMsg').innerHTML = `<div class="msg try">The word can't be empty, and the card needs a definition (typed or handwritten).</div>`; return; }
   if (state.handRemoved || newHand) { dropImage(c.hand); delete c.hand; delete c.handUp; }
   if (newHand) { const dk = deck(); c.hand = uid(); putImage(c.hand, newHand).then(ok => { if (ok) { c.handUp = true; save(dk); } }); }
-  const sy = $('esyl').value.trim().replace(/\s*-\s*/g, '-');
+  const sy = $('esyl').value.trim().replace(/\s*-\s*/g, '-'), sylBefore = sylText(c.term, c.syl), sayBefore = c.say || '';
   c.term = t; c.def = d;
   const ex = $('ex').value.trim(), when = $('when').value.trim();
   if (ex) c.ex = ex; else delete c.ex;
   if (when) c.when = when; else delete c.when;
+  if (sy && lettersOf(sy) === lettersOf(t) && sy !== sylBefore) learnSyl(t, sy);
   if (sy && lettersOf(sy) === lettersOf(t) && sy !== autoSyl(t)) c.syl = sy; else delete c.syl;
   const sa = $('esay').value.trim().replace(/\s*-\s*/g, '-');
+  if (sa && sa !== sayBefore) learnSay(t, sa);
   if (sa && sa !== sayText(t, c.syl)) c.say = sa; else delete c.say;
   if (state.imgChanged) {
     if (c.imgId) dropImage(c.imgId);
@@ -1666,11 +1746,26 @@ function vSettings() {
   <div class="panel"><b>Microphone check</b>
     <p class="muted">Tap the button and say “photosynthesis.”</p>
     <button id="micTest" onclick="micTest()">🎤 Test my microphone</button><div id="micOut"></div></div>
+  ${wordFixesPanel()}
   <div class="panel"><b>Saving</b>
     ${user ? `<p>☁️ Signed in as <b>${esc(user.email || user.displayName)}</b>. Your decks save to your account automatically.</p><button onclick="signOutNow()">Sign out</button>`
       : window.FB ? `<p class="muted">Decks are only saved on this device. Sign in to save them to your account.</p><button class="primary" onclick="signIn()">Sign in with Google</button>`
       : `<p class="muted">Decks are saved in this browser on this device.</p>`}
     <p class="muted">You can also use 💾 Save backup file on a deck to keep a copy.</p></div>`;
+}
+function wordFixesPanel() {
+  const mine = Object.entries(DB.dict || {}), school = Object.entries(SCHOOL_DICT || {});
+  const row = ([k, e], isSchool) => `<div class="prow"><button class="icon" aria-label="Hear" onclick="sayParts(${esc(JSON.stringify(e.w || k))},null,null)">🐢</button>
+    <div class="grow"><b>${esc(e.w || k)}</b><div class="muted" style="font-size:.85em">${e.syl ? esc(e.syl) : ''}${e.syl && e.say ? ' · ' : ''}${e.say ? 'says “' + esc(e.say) + '”' : ''}${isSchool && e.by ? ' · ' + esc(e.by.split('@')[0]) : ''}</div></div>
+    <button class="icon danger" aria-label="Remove fix" onclick="removeWordFix('${k}',${isSchool})">✕</button></div>`;
+  let h = `<div class="panel"><b>📖 Word fixes</b>
+    <p class="muted" style="margin:4px 0 8px">When you fix a word's syllables or how it sounds, it's remembered here and used on every card with that word.${isTeacher() ? ' <b>Your fixes are shared with all students.</b>' : ''}</p>`;
+  if (isTeacher()) h += school.length ? school.sort((a, b) => a[0] < b[0] ? -1 : 1).map(x => row(x, true)).join('') : `<p class="muted">No school word fixes yet.</p>`;
+  else {
+    h += mine.length ? mine.sort((a, b) => a[0] < b[0] ? -1 : 1).map(x => row(x, false)).join('') : `<p class="muted">No word fixes yet.</p>`;
+    if (school.length) h += `<p class="muted" style="margin-top:10px">📚 Your teachers have fixed ${school.length} word${school.length === 1 ? '' : 's'} for everyone.</p>`;
+  }
+  return h + `</div>`;
 }
 function micTest() {
   const out = $('micOut');
