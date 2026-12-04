@@ -12,6 +12,15 @@
         ".write": "auth != null && auth.token.email_verified === true && auth.token.email.endsWith('@hill-murray.org') && (!data.exists() || data.child('owner').val() === auth.uid)",
         ".validate": "newData.child('owner').val() === auth.uid"
       }
+    },
+    "progress": {
+      "$code": {
+        ".read": "auth != null && root.child('shared').child($code).child('owner').val() === auth.uid",
+        "$sid": {
+          ".read": "auth != null && auth.uid === $sid",
+          ".write": "auth != null && auth.uid === $sid && auth.token.email_verified === true && (auth.token.email.endsWith('@hmstudents.org') || auth.token.email.endsWith('@hill-murray.org')) && root.child('shared').child($code).exists()"
+        }
+      }
     }
   }
 }

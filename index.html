@@ -108,6 +108,23 @@ details.more summary{cursor:pointer;font-weight:600;color:var(--emerald)}
 .tool-tile small{color:#555;font-size:.78em;line-height:1.3}
 .tool-tile:disabled small{color:#777}
 .tool-tile.tstar{border-color:#e0a100;color:#6b4200;background:#fffaf0}
+.deckhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.deckhead .grow{min-width:0}
+.pill{display:inline-block;background:#eef2f1;border-radius:999px;padding:2px 10px;font-size:.8em;margin-right:6px}
+.sechead{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+.sechead b{flex:1}
+.sechead button{min-height:44px;padding:8px 14px}
+details.opts > summary{cursor:pointer;font-weight:700;list-style:none}
+details.opts > summary::-webkit-details-marker{display:none}
+details.opts > summary::after{content:' ▸';color:#888}
+details.opts[open] > summary::after{content:' ▾'}
+.optrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.hbar{height:10px;border-radius:5px;background:linear-gradient(90deg,#f0a35b,#e2626b);margin-top:4px}
+.prow{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--steel)}
+.prow:last-child{border-bottom:none}
+.prow .grow{min-width:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chips span{background:#fff6e0;border:1px solid #f0d58a;border-radius:999px;padding:2px 10px;font-size:.85em}
 .linkbtn{border:none;background:none;min-height:0;padding:0 4px;color:var(--emerald);text-decoration:underline;font-size:inherit}
 .cimg{display:block;max-width:100%;max-height:260px;margin:12px auto 0;border-radius:10px;object-fit:contain;background:#fff}
 .flip .cimg{max-height:200px}
@@ -176,6 +193,20 @@ function saveLocal() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } ca
 function save(changedDeck) {
   if (changedDeck) changedDeck.updatedAt = Date.now();
   saveLocal(); queueCloud();
+  if (changedDeck && changedDeck.fromCode) queueProgress(changedDeck);
+}
+// For decks copied from a teacher's share code: report which words this student starred or missed,
+// so the teacher who shared the deck (only them) can see it in "How are my students doing?".
+const progressTimers = {};
+function queueProgress(d) {
+  if (!user || !window.FB) return;
+  clearTimeout(progressTimers[d.id]);
+  progressTimers[d.id] = setTimeout(() => {
+    FB.set('progress/' + d.fromCode + '/' + user.uid, {
+      name: user.displayName || '', email: user.email || '', updated: Date.now(),
+      cards: d.cards.map(c => ({ t: c.term, s: !!c.star, m: c.misses || 0 }))
+    }).catch(e => console.warn('progress', e));
+  }, 1500);
 }
 
 /* ---------- Cloud saving (Google sign-in + Firebase) ---------- */
@@ -233,7 +264,7 @@ async function signIn() {
   try { await FB.signIn(); }
   catch (e) {
     signInError = e.code === 'auth/unauthorized-domain' ? 'This website isn\'t approved for sign-in yet. Ask your teacher.'
-      : (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') ? '' : 'Sign-in didn\'t work. Try again. (Code: ' + (e.code || e.message) + ')';
+      : (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') ? '' : 'Sign-in didn\'t work. Try again.' + (DEBUG ? ' (Code: ' + (e.code || e.message) + ')' : '');
     render();
   }
 }
@@ -638,14 +669,14 @@ let view = 'home', state = {};
 function go(v, s = {}) { stopListening(); hush(); if (v !== 'create') releaseMic(); else if (recorder) { try { recorder.stop(); } catch (_) {} } view = v; state = s; render(); window.scrollTo(0, 0); }
 function goBack() {
   if (view === 'create' && state.step > 1 && state.step < 5 && !confirm('Leave without saving this card?')) return;
-  if (['create', 'study', 'quiz', 'edit', 'print', 'timeline', 'practice'].includes(view)) go('deck', { deckId: state.deckId }); else go('home');
+  if (['create', 'study', 'quiz', 'edit', 'print', 'timeline', 'practice', 'progress'].includes(view)) go('deck', { deckId: state.deckId }); else go('home');
 }
 const deck = () => DB.decks.find(d => d.id === state.deckId);
 const card = id => (deck() || { cards: [] }).cards.find(c => c.id === id);
 function render() {
   document.body.classList.toggle('easy', !!DB.settings.easy);
   $('backBtn').style.visibility = view === 'home' ? 'hidden' : 'visible';
-  ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings, print: vPrint, timeline: vTimeline, getDeck: vGetDeck, practice: vPractice })[view]();
+  ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings, print: vPrint, timeline: vTimeline, getDeck: vGetDeck, practice: vPractice, progress: vProgress })[view]();
   hydrateImages();
 }
 
@@ -671,7 +702,7 @@ function vHome() {
       h += `<div class="deck" role="button" tabindex="0" onclick="go('deck',{deckId:'${d.id}'})"><span class="name">${esc(d.name)}</span><span class="count">${d.cards.length} card${d.cards.length === 1 ? '' : 's'}${st ? ` · ⭐${st}` : ''}</span></div>`;
     });
   });
-  h += `<hr><button onclick="$('importFile').click()">📥 Open a backup file</button>`;
+  if (showBackups()) h += `<hr><button onclick="$('importFile').click()">📥 Open a backup file</button>`;
   $('app').innerHTML = h;
 }
 
@@ -704,38 +735,44 @@ function vDeck() {
   const d = deck(); if (!d) return go('home');
   $('title').textContent = d.name;
   const st = d.cards.filter(c => c.star).length, dated = d.cards.filter(c => yearVal(c.when) !== null).length;
-  let h = `<div class="panel"><div class="muted">${esc(d.subject)} · ${d.cards.length} card${d.cards.length === 1 ? '' : 's'}</div>
-    <button class="primary big mt" onclick="go('create',{deckId:'${d.id}',step:1,term:''})">＋ Add a card</button>
-    </div>
-    <div class="panel"><b>📚 Study tools</b>
-      ${d.cards.length ? '' : '<p class="muted" style="margin:6px 0 0">Add a card to start studying.</p>'}
+  const n = d.cards.length, SHOW = 5, showAll = state.showAll || n <= SHOW + 1;
+  let h = `<div class="panel deckhead"><div class="grow"><div style="font-size:1.25em;font-weight:700">${esc(d.name)}</div>
+      <div class="muted"><span class="pill">${esc(d.subject)}</span>${n} card${n === 1 ? '' : 's'}${st ? ` · ⭐ ${st}` : ''}${d.fromCode ? ' · from your teacher' : ''}</div></div></div>`;
+  h += `<div class="panel"><b>📚 Study tools</b>
+      ${n ? '' : '<p class="muted" style="margin:6px 0 0">Add a card below to start studying.</p>'}
       <div class="tools">
-        ${tile('🃏', 'Study', 'Flip cards and hear them read aloud', 'startStudy(false)', d.cards.length >= 1)}
-        ${tile('🗣️', 'Say it practice', 'Listen, then say each word', 'startPractice(false)', d.cards.length >= 1)}
-        ${tile('🎧', 'Hear word → pick meaning', 'Match the word you hear to its meaning', 'startQuiz(false)', d.cards.length >= 2, 'Needs 2+ cards')}
-        ${tile('🔁', 'Hear meaning → pick word', 'Match the meaning you hear to its word', 'startQuiz(true)', d.cards.length >= 2, 'Needs 2+ cards')}
+        ${tile('🃏', 'Study', 'Flip cards and hear them read aloud', 'startStudy(false)', n >= 1)}
+        ${tile('🗣️', 'Say it practice', 'Listen, then say each word', 'startPractice(false)', n >= 1)}
+        ${tile('🎧', 'Hear word → pick meaning', 'Match the word you hear to its meaning', 'startQuiz(false)', n >= 2, 'Needs 2+ cards')}
+        ${tile('🔁', 'Hear meaning → pick word', 'Match the meaning you hear to its word', 'startQuiz(true)', n >= 2, 'Needs 2+ cards')}
         ${tile('📅', 'Timeline', 'Put the cards in order by date', 'startTimeline()', dated >= 3, 'Add a year to 3+ cards (➕ More on a card)')}
         ${st ? tile('⭐', `Practice starred (${st})`, 'Study just your tricky words', 'startStudy(true)', true, '', 'tstar') : ''}
       </div></div>`;
-  h += `<div class="panel"><b>Cards</b>`;
-  if (!d.cards.length) h += `<p class="muted">No cards yet.</p>`;
-  d.cards.forEach(c => {
+  h += `<div class="panel"><div class="sechead"><b>🃏 Cards (${n})</b>
+      <button class="primary" onclick="go('create',{deckId:'${d.id}',step:1,term:''})">＋ Add a card</button></div>`;
+  if (!n) h += `<p class="muted">No cards yet. Tap <b>＋ Add a card</b> to make your first one.</p>`;
+  (showAll ? d.cards : d.cards.slice(0, SHOW)).forEach(c => {
     h += `<div class="cardrow">
       <button class="icon" aria-label="Hear ${esc(c.term)}" onclick="speakCard('${c.id}','term')">🔊</button>
       <div class="t"><b>${esc(c.term)}${c.imgId ? ' 🖼️' : ''}${c.when ? ` <span class="muted" style="font-weight:400">📅 ${esc(c.when)}</span>` : ''}</b><small>${c.hand ? '✍️ ' : ''}${esc(c.def || (c.hand ? 'Handwritten' : ''))}</small></div>
       <button class="star" aria-label="Star" onclick="toggleStar('${c.id}')">${c.star ? '⭐' : '☆'}</button>
       <button class="icon" aria-label="Edit" onclick="go('edit',{deckId:'${d.id}',cardId:'${c.id}'})">✏️</button></div>`;
   });
-  if (isTeacher()) h += `</div><div class="panel"><b>🔗 Share with students</b>
+  if (!showAll) h += `<button class="big mt" onclick="state.showAll=true;render()">Show all ${n} cards ▾</button>`;
+  h += `</div>`;
+  if (isTeacher()) h += `<div class="panel"><b>🔗 Share with students</b> <span class="pill">Teachers only</span>
     ${d.shareCode ? `<p style="margin:6px 0 0">Students tap <b>Get a deck from my teacher</b> and type:</p><div class="code">${esc(d.shareCode)}</div>
-      <button onclick="shareDeck()">🔄 Update the shared copy</button>
+      <div class="optrow" style="margin-top:4px"><button class="primary" onclick="openProgress()">📊 How are my students doing?</button>
+      <button onclick="shareDeck()">🔄 Update the shared copy</button></div>
       <p class="muted">After you change this deck, tap Update. Students who already copied it keep their own copy.</p>`
     : `<p class="muted" style="margin:6px 0 10px">Get a short code students can type to copy this deck into their own collection.</p>
       <button class="primary" onclick="shareDeck()">Get a share code</button>`}
-    ${state.shareMsg ? `<div class="msg info">${esc(state.shareMsg)}</div>` : ''}`;
-  h += `</div><div class="panel"><b>🎨 Card style</b> <span class="muted">${esc(themeOf(d).name)}</span>${swatchesHTML(themeOf(d).id, 'setTheme')}</div>
-    <div class="row"><button ${d.cards.length ? '' : 'disabled'} onclick="go('print',{deckId:'${d.id}',layout:'fold',starredOnly:false,saveInk:false})">🖨 Print &amp; cut</button>
-    <button onclick="exportDeck()">💾 Save backup file</button><button class="danger" onclick="deleteDeck()">🗑 Delete deck</button></div>`;
+    ${state.shareMsg ? `<div class="msg info">${esc(state.shareMsg)}</div>` : ''}</div>`;
+  h += `<details class="panel opts" ${state.optsOpen ? 'open' : ''} ontoggle="state.optsOpen=this.open"><summary>⚙️ Deck options</summary>
+      <p style="margin:14px 0 0"><b>🎨 Card style</b> <span class="muted">${esc(themeOf(d).name)}</span></p>${swatchesHTML(themeOf(d).id, 'setTheme')}
+      <div class="optrow"><button ${n ? '' : 'disabled'} onclick="go('print',{deckId:'${d.id}',layout:'fold',starredOnly:false,saveInk:false})">🖨 Print &amp; cut</button>
+        ${showBackups() ? `<button onclick="exportDeck()">💾 Save backup file</button>` : ''}</div>
+      <hr><button class="danger" onclick="deleteDeck()">🗑 Delete this deck</button></details>`;
   $('app').innerHTML = h;
 }
 function speakCard(id, side) { const c = card(id); if (c) speak(side === 'term' ? c.term : c.def); }
@@ -762,8 +799,8 @@ function sayStepHTML(s, nav) {
   else if (st === 'typed') msg = `<div class="msg try">It looks like you typed it. Use the 🎤 on your keyboard and say it out loud!</div>`;
   else if (st === 'micoff') msg = `<div class="msg info">Let's use your keyboard's microphone instead.</div>`;
   else if (out) msg = `<div class="msg info">${rec ? '' : `I heard: “${esc(s.heard)}”. `}That's a tricky one! You can hear it again and try, or move on. If you move on, it gets a ⭐ so you can practice it later.</div>`;
-  else if (st === 'blocked') msg = `<div class="msg info">${MIC_HELP}<br><small>Code: ${esc(s.errCode || '')}</small></div>`;
-  else if (st === 'norec') msg = `<div class="msg info">This browser can't record. You can skip this step for now.<br><small>Code: ${esc(s.errCode || '')}</small></div>`;
+  else if (st === 'blocked') msg = `<div class="msg info">${MIC_HELP}${techCode(s.errCode)}</div>`;
+  else if (st === 'norec') msg = `<div class="msg info">This browser can't record. You can skip this step for now.${techCode(s.errCode)}</div>`;
 
   if (st === 'good') actions = `<button class="primary big" onclick="${nav.good}">${nav.goodLabel}</button>`;
   else if (out) actions = `<button class="primary big" onclick="Object.assign(state,{tries:0,status:'',rec:'idle'});render();speak(state.term)">🔊 Hear it again</button>
@@ -1181,7 +1218,7 @@ function loadPracticeWord() {
 function practiceNext(moveOn) {
   stopListening(); if (recorder) { try { recorder.stop(); } catch (_) {} }
   const c = card(state.order[state.i]);
-  if (moveOn) { state.missed++; if (c && !c.star) { c.star = true; save(deck()); } }
+  if (moveOn) { state.missed++; if (c) { c.star = true; c.misses = (c.misses || 0) + 1; save(deck()); } }
   else if (state.status === 'good') state.tries === 0 ? state.firstTry++ : state.gotIt++;
   state.i++;
   if (state.i < state.order.length) { loadPracticeWord(); render(); speak(state.term); }
@@ -1326,7 +1363,7 @@ function answer(id) {
   const s = state, c = card(s.order[s.i]);
   if (s.answered) return;
   s.answered = id;
-  if (id === c.id) s.score++; else { c.star = true; s.missed++; save(deck()); }
+  if (id === c.id) s.score++; else { c.star = true; c.misses = (c.misses || 0) + 1; s.missed++; save(deck()); }
   hush(); render();
 }
 
@@ -1382,6 +1419,11 @@ function tlShow() { state.items.sort((a, b) => yearVal(card(a).when) - yearVal(c
    A teacher (@hill-murray.org) publishes a copy of a deck at shared/<CODE>.
    Students type the code to copy it into their own decks. */
 const isTeacher = () => !!(user && /@hill-murray\.org$/i.test(user.email || ''));
+const DEBUG = /[?&]debug\b/.test(location.search);
+// Technical error codes are for teachers (or ?debug); students just see the friendly message.
+const techCode = t => (isTeacher() || DEBUG) && t ? `<br><small>Code: ${esc(t)}</small>` : '';
+// Backup files are for teachers and for students who aren't signed in (signed-in students save automatically).
+const showBackups = () => !user || isTeacher();
 const CODE_CH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 async function shareDeck() {
   const d = deck(); if (!isTeacher() || !window.FB) return;
@@ -1418,7 +1460,8 @@ function vGetDeck() {
   $('app').innerHTML = `<div class="panel"><label for="gcode">Type the code your teacher gave you</label>
     <input id="gcode" class="code" style="font-size:2em" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123"
       onkeydown="if(event.key==='Enter')getDeck()">
-    <button class="primary big mt" onclick="getDeck()">📥 Get the deck</button><div id="gmsg"></div></div>`;
+    <button class="primary big mt" onclick="getDeck()">📥 Get the deck</button><div id="gmsg"></div>
+    <p class="muted" style="margin-top:14px">ℹ️ Your teacher will be able to see which words in their deck you star or miss, so they know what to teach again.</p></div>`;
   $('gcode').focus();
 }
 async function getDeck() {
@@ -1440,6 +1483,59 @@ async function getDeck() {
   });
   DB.decks.push(nd); save(nd);
   go('deck', { deckId: nd.id });
+}
+
+/* ---------- How are my students doing? (teacher only) ---------- */
+async function openProgress() {
+  const d = deck(); if (!d || !d.shareCode || !isTeacher()) return;
+  go('progress', { deckId: d.id, loading: true });
+  try { state.data = (await FB.get('progress/' + d.shareCode)) || {}; } catch (e) { state.err = e.code || e.message; }
+  state.loading = false; if (view === 'progress') render();
+}
+function ago(t) {
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 2) return 'just now'; if (m < 60) return m + ' min ago';
+  const h = Math.round(m / 60); if (h < 24) return h + ' hr ago';
+  const dd = Math.round(h / 24); return dd === 1 ? 'yesterday' : dd + ' days ago';
+}
+function vProgress() {
+  const s = state, d = deck(); if (!d) return go('home');
+  $('title').textContent = 'How are my students doing?';
+  if (!isTeacher()) return go('deck', { deckId: d.id });
+  if (s.loading) { $('app').innerHTML = `<div class="panel">Loading…</div>`; return; }
+  if (s.err) { $('app').innerHTML = `<div class="panel"><div class="msg try">Couldn't load student progress.${techCode(s.err)}</div><button onclick="openProgress()">Try again</button></div>`; return; }
+  const kids = Object.values(s.data || {}).filter(k => k && Array.isArray(k.cards)).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  let h = `<div class="panel"><div class="sechead"><b>📊 ${esc(d.name)}</b><button onclick="openProgress()">🔄 Refresh</button></div>
+    <div class="muted">Share code <b>${esc(d.shareCode)}</b> · ${kids.length} student${kids.length === 1 ? '' : 's'}${kids.length ? ` · last activity ${ago(kids[0].updated)}` : ''}</div></div>`;
+  if (!kids.length) {
+    h += `<div class="panel"><p>No students yet.</p><p class="muted">Students show up here after they sign in, get this deck with code <b>${esc(d.shareCode)}</b>, and study it.</p></div>`;
+    $('app').innerHTML = h; return;
+  }
+  const words = {};
+  kids.forEach(k => k.cards.forEach(c => {
+    const key = norm(c.t); if (!key) return;
+    const w = words[key] || (words[key] = { t: c.t, stars: 0, misses: 0 });
+    if (c.s) w.stars++; w.misses += c.m || 0;
+  }));
+  const hard = Object.values(words).map(w => ({ ...w, score: w.stars * 2 + w.misses })).filter(w => w.score > 0).sort((a, b) => b.score - a.score).slice(0, 10);
+  const top = hard.length ? hard[0].score : 1;
+  h += `<div class="panel"><b>🔥 Hardest words</b><p class="muted" style="margin:4px 0 8px">Based on stars and missed answers.</p>`;
+  if (!hard.length) h += `<p class="muted">No tricky words yet. Nice!</p>`;
+  hard.forEach(w => {
+    h += `<div class="prow"><button class="icon" aria-label="Hear ${esc(w.t)}" onclick="speak(${esc(JSON.stringify(w.t))})">🔊</button>
+      <div class="grow"><b>${esc(w.t)}</b><div class="muted" style="font-size:.85em">⭐ ${w.stars} student${w.stars === 1 ? '' : 's'} · ✗ ${w.misses} miss${w.misses === 1 ? '' : 'es'}</div>
+      <div class="hbar" style="width:${Math.max(6, Math.round(w.score / top * 100))}%"></div></div></div>`;
+  });
+  h += `</div><div class="panel"><b>👥 Students</b>`;
+  kids.forEach(k => {
+    const starred = k.cards.filter(c => c.s), misses = k.cards.reduce((a, c) => a + (c.m || 0), 0);
+    h += `<details class="prow" style="display:block"><summary style="cursor:pointer"><b>${esc(k.name || k.email)}</b>
+        <span class="muted" style="font-size:.85em"> · ⭐ ${starred.length} · ✗ ${misses} · ${ago(k.updated)}</span></summary>
+      ${starred.length ? `<div class="chips">${starred.map(c => `<span>⭐ ${esc(c.t)}</span>`).join('')}</div>` : `<p class="muted" style="margin:6px 0 0">No starred words.</p>`}
+      <p class="muted" style="margin:6px 0 0;font-size:.8em">${esc(k.email || '')}</p></details>`;
+  });
+  h += `</div>`;
+  $('app').innerHTML = h;
 }
 
 /* ---------- Print & cut ---------- */
@@ -1530,7 +1626,7 @@ function recordTest() {
     out.innerHTML = `<div class="msg good">The microphone works! Students will record themselves and compare.</div><button onclick="playClip('${url}')">▶️ Play my recording</button>`;
     playClip(url); releaseMic();
   }).catch(e => {
-    out.innerHTML = `<div class="msg info">${e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? MIC_HELP : 'This browser can\'t record audio.'}<br><small>Code: ${esc(errCode(e))} · ${esc(location.protocol + '//' + location.host)}</small></div>`;
+    out.innerHTML = `<div class="msg info">${e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? MIC_HELP : 'This browser can\'t record audio.'}${techCode(errCode(e) + ' · ' + location.protocol + '//' + location.host)}</div>`;
   });
 }
 
