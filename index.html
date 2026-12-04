@@ -311,11 +311,27 @@ function sylChips(term, syl) {
   return sylWords(term, syl).map(ws => ws.map(p => `<span data-i="${n++}">${esc(p)}</span>`).join('<i>·</i>')).join('<b class="gap"></b>');
 }
 let partsTok = 0;
+// How a syllable is handed to the voice. Open syllables (ending in one vowel) say the vowel's name,
+// so "mi" → "my", "to" → "toe", "the" → "thee"; a soft c before e/i/y becomes s ("cy" → "sigh").
+function speakablePart(p, last) {
+  const w = p.toLowerCase();
+  const m = w.match(/^([^aeiouy]*)([aeiouy])$/);
+  if (!m) return p;
+  let [, pre, v] = m;
+  if (pre.endsWith('c') && 'eiy'.includes(v)) pre = pre.slice(0, -1) + 's';
+  if (v === 'a') return last ? (pre ? pre + 'uh' : 'uh') : (pre ? pre + 'ah' : 'uh');  // open "a" is usually a schwa (Sa-ra-to-ga)
+  if (v === 'y' && last) return pre + 'ee';  // de-mo-cra-cy ends in "see"
+  const NAME = { e: 'ee', i: pre ? 'y' : 'eye', o: 'oh', u: pre ? 'oo' : 'you', y: pre ? 'y' : 'why' };
+  return pre + NAME[v];
+}
+const sayText = (term, syl, say) => say ? say : sylWords(term, syl).map(ws => ws.map((p, i) => speakablePart(p, i === ws.length - 1 && ws.length > 1)).join('-')).join(' ');
 // Says the word one syllable at a time (lighting each one up), then the whole word.
-function sayParts(term, syl, elId) {
+// "say" (optional) is how each part should sound, like my-toe-kon-dree-uh; the screen still shows the real spelling.
+function sayParts(term, syl, elId, say) {
   if (!hasTTS || !term) return;
   speechSynthesis.cancel();
-  const tok = ++partsTok, parts = sylWords(term, syl).flat(), v = pickVoice();
+  const tok = ++partsTok, shown = sylWords(term, syl).flat(), v = pickVoice();
+  const parts = sayText(term, syl, say).split(/[\s-]+/).filter(Boolean);
   const el = elId ? $(elId) : null;
   if (el) el.innerHTML = sylChips(term, syl);
   const light = i => el && el.querySelectorAll('span').forEach(s => s.classList.toggle('on', i === 'all' || +s.dataset.i === i));
@@ -330,7 +346,7 @@ function sayParts(term, syl, elId) {
   let i = 0;
   const next = () => {
     if (tok !== partsTok) return;
-    if (i < parts.length) { light(i); sayOne(parts[i], Math.max(0.55, DB.settings.rate * 0.8), () => { i++; setTimeout(next, 500); }); }
+    if (i < parts.length) { light(Math.min(i, shown.length - 1)); sayOne(parts[i], Math.max(0.55, DB.settings.rate * 0.8), () => { i++; setTimeout(next, 500); }); }
     else { light('all'); sayOne(term, DB.settings.rate, () => {}); }
   };
   next();
@@ -691,7 +707,7 @@ function deleteDeck() {
 /* ---------- Create a card (4 steps) ---------- */
 function stepsBar(n) { return `<div class="steps">${[1, 2, 3, 4].map(i => `<span class="${i <= n ? 'on' : ''}"></span>`).join('')}</div>`; }
 function hearRow() {
-  return `<div class="row" style="justify-content:center"><button onclick="speak(state.term)">🔊 Hear it</button><button onclick="sayParts(state.term,state.syl,'sylShow')">🐢 Syllables</button></div>
+  return `<div class="row" style="justify-content:center"><button onclick="speak(state.term)">🔊 Hear it</button><button onclick="sayParts(state.term,state.syl,'sylShow',state.say)">🐢 Syllables</button></div>
     <div id="sylShow" class="sylshow">${sylChips(state.term, state.syl)}</div>`;
 }
 function vCreate() {
@@ -710,7 +726,8 @@ function vCreate() {
   if (s.step === 2) {
     h = `<div class="panel">${stepsBar(2)}<div class="steptitle">Step 2 of 4 · Listen</div>
       <div class="term">${esc(s.term)}</div>${hearRow()}
-      <p class="center muted">Syllables look wrong? <button class="linkbtn" onclick="fixSyl()">✏️ Fix them</button></p>
+      <p class="center muted">Syllables look wrong? <button class="linkbtn" onclick="fixSyl()">✏️ Fix them</button><br>
+        A part sounds wrong? <button class="linkbtn" onclick="fixSay()">🔈 Fix how it sounds</button></p>
       <p class="center muted">Listen to how it sounds. Then you'll say it.</p>
       <button class="primary big" onclick="toStep3()">I'm ready to say it →</button>
       <button class="big mt" onclick="state.step=1;render()">← Change the word</button></div>`;
@@ -782,7 +799,7 @@ function toStep2() {
   const t = $('term').value.trim();
   if (!t) { $('term').focus(); return; }
   if (deck().cards.some(c => norm(c.term) === norm(t))) { state.term = t; state.err = 'That word is already in this deck.'; return render(); }
-  if (t !== state.term || !state.syl) Object.assign(state, { syl: autoSyl(t), sylEdited: false });
+  if (t !== state.term || !state.syl) Object.assign(state, { syl: autoSyl(t), sylEdited: false, say: '' });
   Object.assign(state, { term: t, err: '', step: 2 }); render(); speak(t);
 }
 const KEYBOARD_TIP = `<div class="msg info">💡 Want to talk instead of type? Tap the box, then tap the 🎤 on your keyboard.</div>`;
@@ -790,8 +807,14 @@ function fixSyl() {
   const v = prompt('Type the syllables with dashes between them, like pho-to-syn-the-sis', sylText(state.term, state.syl));
   if (v === null || !v.trim()) return;
   if (lettersOf(v) !== lettersOf(state.term)) { alert('The letters need to match the word "' + state.term + '". Just add dashes between the syllables.'); return; }
-  state.syl = v.trim().replace(/\s*-\s*/g, '-'); state.sylEdited = true; render();
+  state.syl = v.trim().replace(/\s*-\s*/g, '-'); state.sylEdited = true; state.say = ''; render();
   sayParts(state.term, state.syl, 'sylShow');
+}
+function fixSay() {
+  const v = prompt('Type how each part should sound, with dashes between parts.\nExample for mitochondria: my-toe-kon-dree-uh', sayText(state.term, state.syl, state.say));
+  if (v === null) return;
+  state.say = v.trim() && v.trim() !== sayText(state.term, state.syl) ? v.trim().replace(/\s*-\s*/g, '-') : '';
+  sayParts(state.term, state.syl, 'sylShow', state.say);
 }
 function toStep3() { Object.assign(state, { step: 3, tries: 0, status: '', heard: '', listening: false, mode: srBroken ? fallbackMode() : 'speech', rec: 'idle', said: '', typed: 0 }); render(); }
 function recordIt() {
@@ -921,6 +944,7 @@ function saveCard() {
   if (!def) { $('defMsg').innerHTML = `<div class="msg try">Add what the word means first.</div>`; $('def').focus(); return; }
   const c = { id: uid(), term: state.term, def, star: !!state.star, created: Date.now() };
   if (state.sylEdited && state.syl) c.syl = state.syl;
+  if (state.say) c.say = state.say;
   const ex = ($('ex') && $('ex').value.trim()) || '', when = ($('when') && $('when').value.trim()) || '';
   if (ex) c.ex = ex; if (when) c.when = when;
   const d = deck(); d.cards.push(c);
@@ -941,9 +965,12 @@ function vEdit() {
     <div class="row"><input id="eterm" class="grow" style="width:auto" value="${esc(c.term)}" autocapitalize="off"><button class="icon" onclick="speak($('eterm').value.trim())">🔊</button></div>
     <label for="esyl">Syllables</label>
     <div class="row"><input id="esyl" class="grow" style="width:auto" value="${esc(sylText(c.term, c.syl))}" autocapitalize="off" spellcheck="false">
-      <button class="icon" aria-label="Hear the syllables" onclick="sayParts($('eterm').value.trim(),$('esyl').value.trim(),'esylShow')">🐢</button></div>
+      <button class="icon" aria-label="Hear the syllables" onclick="sayParts($('eterm').value.trim(),$('esyl').value.trim(),'esylShow',$('esay').value.trim())">🐢</button></div>
     <div id="esylShow" class="sylshow"></div>
     <p class="muted" style="margin-top:0">Put dashes between syllables, like pho-to-syn-the-sis.</p>
+    <label for="esay">How each part sounds <span class="muted" style="font-weight:400">(only if the voice says a part wrong)</span></label>
+    <input id="esay" value="${esc(c.say || '')}" placeholder="${esc(sayText(c.term, c.syl))}" autocapitalize="off" spellcheck="false">
+    <p class="muted" style="margin-top:4px">Example: mitochondria → my-toe-kon-dree-uh. Leave blank to let the app decide.</p>
     <label for="edef">Definition</label>
     <textarea id="edef">${esc(c.def)}</textarea>
     <div class="row mt">${!srBroken ? `<button id="edBtn" class="grow" onclick="dictate('edef','edBtn')">🎤 Talk to type</button>` : ''}
@@ -963,6 +990,8 @@ function saveEdit() {
   if (ex) c.ex = ex; else delete c.ex;
   if (when) c.when = when; else delete c.when;
   if (sy && lettersOf(sy) === lettersOf(t) && sy !== autoSyl(t)) c.syl = sy; else delete c.syl;
+  const sa = $('esay').value.trim().replace(/\s*-\s*/g, '-');
+  if (sa && sa !== sayText(t, c.syl)) c.say = sa; else delete c.say;
   if (state.imgChanged) {
     if (c.imgId) dropImage(c.imgId);
     delete c.imgId; delete c.imgUp;
@@ -1013,7 +1042,7 @@ function vStudy() {
 }
 function readSide(slow) {
   if (view !== 'study') return; const c = card(state.list[state.i]); if (!c) return;
-  if (slow && !state.flipped) return sayParts(c.term, c.syl, 'studySyl');
+  if (slow && !state.flipped) return sayParts(c.term, c.syl, 'studySyl', c.say);
   speak(state.flipped ? c.def + (c.ex ? '. Example: ' + c.ex : '') : c.term, slow);
 }
 function flipCard() { state.flipped = !state.flipped; render(); if (DB.settings.autoRead) readSide(); }
@@ -1058,7 +1087,7 @@ function vQuiz() {
   const c = card(s.order[s.i]), side = s.reverse ? 'term' : 'def';
   let h = `<p class="center muted">Question ${s.i + 1} of ${s.order.length} · Score ${s.score}</p><div class="panel center">`;
   if (!s.reverse) h += `<button class="primary big" onclick="speakCard('${c.id}','term')">🔊 Play the word</button>
-      <div class="row mt"><button class="grow" onclick="sayParts(card('${c.id}').term,card('${c.id}').syl,state.showWord||state.answered?'quizSyl':null)">🐢 Syllables</button>
+      <div class="row mt"><button class="grow" onclick="sayParts(card('${c.id}').term,card('${c.id}').syl,state.showWord||state.answered?'quizSyl':null,card('${c.id}').say)">🐢 Syllables</button>
         <button class="grow" onclick="state.showWord=!state.showWord;render()">${s.showWord ? '🙈 Hide word' : '👀 Show word'}</button></div>
       ${s.showWord || s.answered ? `<div class="term">${esc(c.term)}</div><div id="quizSyl" class="sylshow"></div>` : ''}`;
   else h += `<button class="primary big" onclick="speakCard('${c.id}','def')">🔊 Play the meaning</button>
@@ -1156,7 +1185,7 @@ async function shareDeck() {
     const cards = [];
     for (const c of d.cards) {
       const x = { term: c.term, def: c.def, created: c.created || 0 };
-      if (c.syl) x.syl = c.syl; if (c.ex) x.ex = c.ex; if (c.when) x.when = c.when;
+      if (c.syl) x.syl = c.syl; if (c.say) x.say = c.say; if (c.ex) x.ex = c.ex; if (c.when) x.when = c.when;
       if (c.imgId) { const im = await getImage(c.imgId); if (im) x.img = im; }
       cards.push(x);
     }
@@ -1191,7 +1220,7 @@ async function getDeck() {
   (Array.isArray(sh.cards) ? sh.cards : Object.values(sh.cards)).forEach(c => {
     if (!c || !c.term) return;
     const n = { id: uid(), term: String(c.term), def: String(c.def || ''), star: false, created: c.created || Date.now() };
-    if (c.syl) n.syl = c.syl; if (c.ex) n.ex = c.ex; if (c.when) n.when = c.when;
+    if (c.syl) n.syl = c.syl; if (c.say) n.say = c.say; if (c.ex) n.ex = c.ex; if (c.when) n.when = c.when;
     if (typeof c.img === 'string' && c.img.startsWith('data:image/')) { n.imgId = uid(); putImage(n.imgId, c.img).then(ok => { if (ok) { n.imgUp = true; save(nd); } }); }
     nd.cards.push(n);
   });
@@ -1322,7 +1351,7 @@ $('importFile').addEventListener('change', e => {
       const nd = { id: uid(), name: String(d.name || 'Imported deck'), subject: String(d.subject || 'Other'), theme: THEMES.some(t => t.id === d.theme) ? d.theme : 'mint',
         cards: d.cards.filter(c => c && c.term).map(c => {
           const n = { id: uid(), term: String(c.term), def: String(c.def || ''), star: !!c.star, created: c.created || Date.now() };
-          if (c.syl) n.syl = String(c.syl); if (c.ex) n.ex = String(c.ex); if (c.when) n.when = String(c.when);
+          if (c.syl) n.syl = String(c.syl); if (c.say) n.say = String(c.say); if (c.ex) n.ex = String(c.ex); if (c.when) n.when = String(c.when);
           if (typeof c.img === 'string' && c.img.startsWith('data:image/')) { n.imgId = uid(); putImage(n.imgId, c.img).then(ok => { if (ok) { n.imgUp = true; save(nd); } }); }
           return n;
         }) };
