@@ -631,14 +631,14 @@ let view = 'home', state = {};
 function go(v, s = {}) { stopListening(); hush(); if (v !== 'create') releaseMic(); else if (recorder) { try { recorder.stop(); } catch (_) {} } view = v; state = s; render(); window.scrollTo(0, 0); }
 function goBack() {
   if (view === 'create' && state.step > 1 && state.step < 5 && !confirm('Leave without saving this card?')) return;
-  if (['create', 'study', 'quiz', 'edit', 'print', 'timeline'].includes(view)) go('deck', { deckId: state.deckId }); else go('home');
+  if (['create', 'study', 'quiz', 'edit', 'print', 'timeline', 'practice'].includes(view)) go('deck', { deckId: state.deckId }); else go('home');
 }
 const deck = () => DB.decks.find(d => d.id === state.deckId);
 const card = id => (deck() || { cards: [] }).cards.find(c => c.id === id);
 function render() {
   document.body.classList.toggle('easy', !!DB.settings.easy);
   $('backBtn').style.visibility = view === 'home' ? 'hidden' : 'visible';
-  ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings, print: vPrint, timeline: vTimeline, getDeck: vGetDeck })[view]();
+  ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings, print: vPrint, timeline: vTimeline, getDeck: vGetDeck, practice: vPractice })[view]();
   hydrateImages();
 }
 
@@ -701,10 +701,13 @@ function vDeck() {
     <button class="primary big mt" onclick="go('create',{deckId:'${d.id}',step:1,term:''})">＋ Add a card</button>
     <div class="row mt">
       <button class="grow" ${d.cards.length ? '' : 'disabled'} onclick="startStudy(false)">🃏 Study</button>
-      <button class="grow" ${d.cards.length >= 2 ? '' : 'disabled'} onclick="startQuiz(false)">🎧 Hear word → pick meaning</button>
+      <button class="grow" ${d.cards.length ? '' : 'disabled'} onclick="startPractice(false)">🗣️ Say it practice</button>
     </div>
     <div class="row mt">
+      <button class="grow" ${d.cards.length >= 2 ? '' : 'disabled'} onclick="startQuiz(false)">🎧 Hear word → pick meaning</button>
       <button class="grow" ${d.cards.length >= 2 ? '' : 'disabled'} onclick="startQuiz(true)">🔁 Hear meaning → pick word</button>
+    </div>
+    <div class="row mt">
       <button class="grow" ${dated >= 3 ? '' : 'disabled'} onclick="startTimeline()">📅 Timeline</button>
     </div>
     ${st ? `<button class="big mt" onclick="startStudy(true)">⭐ Practice starred (${st})</button>` : ''}
@@ -741,6 +744,49 @@ function deleteDeck() {
 
 /* ---------- Create a card (4 steps) ---------- */
 function stepsBar(n) { return `<div class="steps">${[1, 2, 3, 4].map(i => `<span class="${i <= n ? 'on' : ''}"></span>`).join('')}</div>`; }
+// The "Say it" activity, shared by card-making (step 3) and Say it practice.
+// nav = where the buttons go: { good, goodLabel, move, skip, skipLabel }
+function sayStepHTML(s, nav) {
+  const st = s.status, out = st === 'out', rec = s.mode === 'record';
+  const tries = [0, 1, 2].map(i => `<i class="${i < s.tries ? 'used' : ''}"></i>`).join('');
+  let msg = '', actions;
+  if (st === 'good') msg = `<div class="msg good">✅ Great job! You said it!</div>`;
+  else if (st === 'retry') msg = rec ? `<div class="msg try">Listen to the computer again, then record one more time.</div>`
+    : `<div class="msg try">Close! I heard: “${esc(s.heard)}”. Listen again and try one more time.</div>`;
+  else if (st === 'nothing') msg = s.mode === 'keyboard' ? `<div class="msg try">Tap the box, then use the 🎤 on your keyboard and say the word.</div>`
+    : `<div class="msg try">I didn't hear anything. Tap the mic and say the word.</div>`;
+  else if (st === 'typed') msg = `<div class="msg try">It looks like you typed it. Use the 🎤 on your keyboard and say it out loud!</div>`;
+  else if (st === 'micoff') msg = `<div class="msg info">Let's use your keyboard's microphone instead.</div>`;
+  else if (out) msg = `<div class="msg info">${rec ? '' : `I heard: “${esc(s.heard)}”. `}That's a tricky one! You can hear it again and try, or move on. If you move on, it gets a ⭐ so you can practice it later.</div>`;
+  else if (st === 'blocked') msg = `<div class="msg info">${MIC_HELP}<br><small>Code: ${esc(s.errCode || '')}</small></div>`;
+  else if (st === 'norec') msg = `<div class="msg info">This browser can't record. You can skip this step for now.<br><small>Code: ${esc(s.errCode || '')}</small></div>`;
+
+  if (st === 'good') actions = `<button class="primary big" onclick="${nav.good}">${nav.goodLabel}</button>`;
+  else if (out) actions = `<button class="primary big" onclick="Object.assign(state,{tries:0,status:'',rec:'idle'});render();speak(state.term)">🔊 Hear it again</button>
+    <button class="big mt" onclick="${nav.move}">Move on →</button>`;
+  else if (st === 'blocked' || st === 'norec') actions = `<button class="primary big" onclick="${nav.skip}">${nav.skipLabel}</button>`;
+  else if (s.mode === 'keyboard') actions = `<p class="center"><b>Tap the box, then tap 🎤 on your keyboard and say the word.</b><br>
+    <span class="muted">No 🎤 on screen? Use your keyboard's mic key or dictation shortcut. On a Mac, press the 🎤 key (or Fn twice).</span></p>
+    <input id="sayBox" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="🎤 Say it here" style="text-align:center;font-size:1.3em">
+    <button class="primary big mt" onclick="checkSaid()">Check ✓</button>
+    ${inFrame ? '' : `<button class="big mt" onclick="Object.assign(state,{mode:'record',status:'',rec:'idle'});render()">🎙️ Record &amp; compare instead</button>`}
+    <div class="tries mt" aria-label="Tries used">${tries}</div>`;
+  else if (!rec) actions = `<button class="mic ${s.listening ? 'listening' : ''}" aria-label="Say the word" onclick="sayIt()">🎤</button>
+    <p class="center muted">${s.listening ? 'Listening… say the whole word. Tap the mic when you\'re done.' : 'Tap the mic, then say the word.'}</p>
+    ${s.listening ? '<p id="liveHeard" class="center" style="font-weight:600;min-height:1.5em"></p>' : ''}<div class="tries" aria-label="Tries used">${tries}</div>`;
+  else if (s.rec === 'done') actions = `<p class="center"><b>Listen and compare.</b> Do you sound like the computer?</p>
+    <button class="primary big" onclick="compareClip()">▶️ Play me, then the computer</button>
+    <div class="row mt"><button class="grow" onclick="playClip(state.clipURL)">▶️ Just me</button><button class="grow" onclick="speak(state.term)">🔊 Just the computer</button></div>
+    <div class="row mt"><button class="grow primary" onclick="state.status='good';render()">✅ Sounds right</button><button class="grow" onclick="recTryAgain()">🔁 Try again</button></div>
+    <button class="big mt" onclick="Object.assign(state,{mode:'keyboard',status:''});render()">⌨️🎤 Let the computer check me</button>
+    <div class="tries mt" aria-label="Tries used">${tries}</div>`;
+  else actions = `<button class="mic ${s.rec === 'recording' ? 'listening' : ''}" aria-label="Record yourself" onclick="recordIt()">🎤</button>
+    <p class="center muted">${s.rec === 'recording' ? 'Recording… say the word, then tap to stop.' : 'Tap the mic and say the word. Then you\'ll hear yourself and compare.'}</p><div class="tries" aria-label="Tries used">${tries}</div>`;
+  const hearMe = (s.mode === 'speech' && s.clipURL && !s.listening && ['good', 'retry', 'out'].includes(st))
+    ? `<p class="center" style="margin-bottom:6px"><b>Hear yourself:</b></p><div class="row" style="margin-bottom:12px">
+        <button class="grow" onclick="compareClip()">▶️ Me, then the computer</button><button class="grow" onclick="playClip(state.clipURL)">▶️ Just me</button></div>` : '';
+  return `${s.status === 'good' ? '' : hearRow()}${msg}${hearMe}${actions}`;
+}
 function hearRow() {
   return `<div class="row" style="justify-content:center"><button onclick="speak(state.term)">🔊 Hear it</button><button onclick="sayParts(state.term,state.syl,'sylShow',state.say)">🐢 Syllables</button></div>
     <div id="sylShow" class="sylshow">${sylChips(state.term, state.syl)}</div>`;
@@ -768,46 +814,8 @@ function vCreate() {
       <button class="big mt" onclick="state.step=1;render()">← Change the word</button></div>`;
   }
   if (s.step === 3) {
-    const st = s.status, out = st === 'out', rec = s.mode === 'record';
-    const tries = [0, 1, 2].map(i => `<i class="${i < s.tries ? 'used' : ''}"></i>`).join('');
-    let msg = '', actions;
-    if (st === 'good') msg = `<div class="msg good">✅ Great job! You said it!</div>`;
-    else if (st === 'retry') msg = rec ? `<div class="msg try">Listen to the computer again, then record one more time.</div>`
-      : `<div class="msg try">Close! I heard: “${esc(s.heard)}”. Listen again and try one more time.</div>`;
-    else if (st === 'nothing') msg = s.mode === 'keyboard' ? `<div class="msg try">Tap the box, then use the 🎤 on your keyboard and say the word.</div>`
-      : `<div class="msg try">I didn't hear anything. Tap the mic and say the word.</div>`;
-    else if (st === 'typed') msg = `<div class="msg try">It looks like you typed it. Use the 🎤 on your keyboard and say it out loud!</div>`;
-    else if (st === 'micoff') msg = `<div class="msg info">Let's use your keyboard's microphone instead.</div>`;
-    else if (out) msg = `<div class="msg info">${rec ? '' : `I heard: “${esc(s.heard)}”. `}That's a tricky one! You can hear it again and try, or move on. If you move on, it gets a ⭐ so you can practice it later.</div>`;
-    else if (st === 'blocked') msg = `<div class="msg info">${MIC_HELP}<br><small>Code: ${esc(s.errCode || '')}</small></div>`;
-    else if (st === 'norec') msg = `<div class="msg info">This browser can't record. You can skip this step for now.<br><small>Code: ${esc(s.errCode || '')}</small></div>`;
-
-    if (st === 'good') actions = `<button class="primary big" onclick="toStep4(false)">Flip the card →</button>`;
-    else if (out) actions = `<button class="primary big" onclick="Object.assign(state,{tries:0,status:'',rec:'idle'});render();speak(state.term)">🔊 Hear it again</button>
-      <button class="big mt" onclick="toStep4(true)">Move on →</button>`;
-    else if (st === 'blocked' || st === 'norec') actions = `<button class="primary big" onclick="toStep4(false)">Skip this step →</button>`;
-    else if (s.mode === 'keyboard') actions = `<p class="center"><b>Tap the box, then tap 🎤 on your keyboard and say the word.</b><br>
-      <span class="muted">No 🎤 on screen? Use your keyboard's mic key or dictation shortcut. On a Mac, press the 🎤 key (or Fn twice).</span></p>
-      <input id="sayBox" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="🎤 Say it here" style="text-align:center;font-size:1.3em">
-      <button class="primary big mt" onclick="checkSaid()">Check ✓</button>
-      ${inFrame ? '' : `<button class="big mt" onclick="Object.assign(state,{mode:'record',status:'',rec:'idle'});render()">🎙️ Record &amp; compare instead</button>`}
-      <div class="tries mt" aria-label="Tries used">${tries}</div>`;
-    else if (!rec) actions = `<button class="mic ${s.listening ? 'listening' : ''}" aria-label="Say the word" onclick="sayIt()">🎤</button>
-      <p class="center muted">${s.listening ? 'Listening… say the whole word. Tap the mic when you\'re done.' : 'Tap the mic, then say the word.'}</p>
-      ${s.listening ? '<p id="liveHeard" class="center" style="font-weight:600;min-height:1.5em"></p>' : ''}<div class="tries" aria-label="Tries used">${tries}</div>`;
-    else if (s.rec === 'done') actions = `<p class="center"><b>Listen and compare.</b> Do you sound like the computer?</p>
-      <button class="primary big" onclick="compareClip()">▶️ Play me, then the computer</button>
-      <div class="row mt"><button class="grow" onclick="playClip(state.clipURL)">▶️ Just me</button><button class="grow" onclick="speak(state.term)">🔊 Just the computer</button></div>
-      <div class="row mt"><button class="grow primary" onclick="state.status='good';render()">✅ Sounds right</button><button class="grow" onclick="recTryAgain()">🔁 Try again</button></div>
-      <button class="big mt" onclick="Object.assign(state,{mode:'keyboard',status:''});render()">⌨️🎤 Let the computer check me</button>
-      <div class="tries mt" aria-label="Tries used">${tries}</div>`;
-    else actions = `<button class="mic ${s.rec === 'recording' ? 'listening' : ''}" aria-label="Record yourself" onclick="recordIt()">🎤</button>
-      <p class="center muted">${s.rec === 'recording' ? 'Recording… say the word, then tap to stop.' : 'Tap the mic and say the word. Then you\'ll hear yourself and compare.'}</p><div class="tries" aria-label="Tries used">${tries}</div>`;
-    const hearMe = (s.mode === 'speech' && s.clipURL && !s.listening && ['good', 'retry', 'out'].includes(st))
-      ? `<p class="center" style="margin-bottom:6px"><b>Hear yourself:</b></p><div class="row" style="margin-bottom:12px">
-          <button class="grow" onclick="compareClip()">▶️ Me, then the computer</button><button class="grow" onclick="playClip(state.clipURL)">▶️ Just me</button></div>` : '';
     h = `<div class="panel">${stepsBar(3)}<div class="steptitle">Step 3 of 4 · Say it</div>
-      <div class="term">${esc(s.term)}</div>${st === 'good' ? '' : hearRow()}${msg}${hearMe}${actions}</div>`;
+      <div class="term">${esc(s.term)}</div>${sayStepHTML(s, { good: 'toStep4(false)', goodLabel: 'Flip the card →', move: 'toStep4(true)', skip: 'toStep4(false)', skipLabel: 'Skip this step →' })}</div>`;
     $('app').innerHTML = h; bindSayBox(); return;
   }
   if (s.step === 4) {
@@ -1149,6 +1157,52 @@ function moreUI(ex, when, open) {
 const backExtras = c => `${c.when ? `<div class="when">📅 ${esc(c.when)}</div>` : ''}${c.ex ? `<div class="ex">“${esc(c.ex)}”</div>` : ''}`;
 
 /* ---------- Study (flip cards) ---------- */
+/* ---------- Say it practice ---------- */
+function startPractice(starredOnly) {
+  const d = deck(), list = shuffle(d.cards.filter(c => !starredOnly || c.star).map(c => c.id));
+  if (!list.length) return;
+  go('practice', { deckId: d.id, order: list, i: 0, firstTry: 0, gotIt: 0, missed: 0, starredOnly: !!starredOnly });
+  loadPracticeWord(); render(); speak(state.term);
+}
+function loadPracticeWord() {
+  if (state.clipURL) URL.revokeObjectURL(state.clipURL);
+  const c = card(state.order[state.i]);
+  Object.assign(state, { step: 3, term: c.term, syl: c.syl, say: c.say, tries: 0, status: '', heard: '', listening: false, silent: 0,
+    mode: srBroken ? fallbackMode() : 'speech', rec: 'idle', said: '', typed: 0, clipURL: null });
+}
+function practiceNext(moveOn) {
+  stopListening(); if (recorder) { try { recorder.stop(); } catch (_) {} }
+  const c = card(state.order[state.i]);
+  if (moveOn) { state.missed++; if (c && !c.star) { c.star = true; save(deck()); } }
+  else if (state.status === 'good') state.tries === 0 ? state.firstTry++ : state.gotIt++;
+  state.i++;
+  if (state.i < state.order.length) { loadPracticeWord(); render(); speak(state.term); }
+  else { state.step = 0; render(); }
+}
+function vPractice() {
+  const s = state, d = deck(); if (!d) return go('home');
+  $('title').textContent = '🗣️ Say it practice';
+  if (s.i >= s.order.length) {
+    const n = s.order.length, said = s.firstTry + s.gotIt, pct = said / n;
+    $('app').innerHTML = `<div class="panel center"><div style="font-size:3em">${pct >= .8 ? '🏆' : pct >= .5 ? '🌟' : '💪'}</div>
+      <div class="term">${said} of ${n}</div>
+      <p>${s.firstTry} on the first try${s.gotIt ? `, ${s.gotIt} after another try` : ''}.</p>
+      <p>${pct >= .8 ? 'You sound great!' : pct >= .5 ? 'Nice work. Your voice is getting stronger!' : 'Good practice! Saying words out loud helps you remember them.'}</p>
+      ${s.missed ? `<p class="muted">${s.missed} tricky word${s.missed === 1 ? '' : 's'} got a ⭐ so you can practice ${s.missed === 1 ? 'it' : 'them'}.</p>` : ''}
+      <button class="primary big" onclick="startPractice(false)">🔁 Practice all again</button>
+      ${d.cards.some(c => c.star) ? `<button class="big mt" onclick="startPractice(true)">⭐ Practice starred words</button>` : ''}
+      <button class="big mt" onclick="go('deck',{deckId:'${d.id}'})">Back to deck</button></div>`;
+    return;
+  }
+  const last = s.i === s.order.length - 1;
+  const nav = { good: 'practiceNext(false)', goodLabel: last ? 'Finish ✓' : 'Next word →', move: 'practiceNext(true)', skip: 'practiceNext(false)', skipLabel: 'Skip →' };
+  $('app').innerHTML = `<p class="center muted">Word ${s.i + 1} of ${s.order.length} · ✅ ${s.firstTry + s.gotIt}</p>
+    <div class="panel"><div class="steptitle">Listen, then say it</div>
+      <div class="term">${esc(s.term)}</div>${sayStepHTML(s, nav)}</div>
+    ${s.status !== 'good' ? `<button class="big" onclick="practiceNext(false)">Skip this word →</button>` : ''}`;
+  bindSayBox();
+}
+
 function startStudy(starredOnly) {
   const d = deck();
   const list = d.cards.filter(c => !starredOnly || c.star).map(c => c.id);
@@ -1509,7 +1563,7 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'ArrowRight') moveCard(1);
     else if (e.key === 'ArrowLeft') moveCard(-1);
   } else if (view === 'create' && state.step === 2 && e.key === 'Enter') { e.preventDefault(); toStep3(); }
-  else if (view === 'create' && state.step === 3 && e.key === ' ' && (!state.status || state.status === 'retry' || state.status === 'nothing') && state.rec !== 'done') { e.preventDefault(); state.mode === 'record' ? recordIt() : sayIt(); }
+  else if ((view === 'create' || view === 'practice') && state.step === 3 && e.key === ' ' && (!state.status || state.status === 'retry' || state.status === 'nothing') && state.rec !== 'done') { e.preventDefault(); state.mode === 'record' ? recordIt() : sayIt(); }
   else if (view === 'quiz' && state.choices && state.i < state.order.length) {
     const n = parseInt(e.key, 10);
     if (!state.answered && n >= 1 && n <= state.choices.length) answer(state.choices[n - 1]);
