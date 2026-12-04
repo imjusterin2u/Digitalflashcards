@@ -451,16 +451,33 @@ function speakablePart(p, last, next, first) {
   const w = p.toLowerCase();
   if (last && /^[^aeiouy]+le$/.test(w)) return p;            // consonant-le at the end (ta-ble, peo-ple)
   if (/^[^aeiouy]*i$/.test(w) && next && /^[aeiouy]/i.test(next) && !first)
-    return w.slice(0, -1) + 'ee';                              // i before a vowel: ra-di-o, bac-te-ri-a
+    return longVowel(w.slice(0, -1), 'e');                     // i before a vowel: ra-di-o, bac-te-ri-a
   const m = w.match(/^([^aeiouy]*)([aeiouy])$/);
   if (!m) return p;
   let [, pre, v] = m;
   if (pre.endsWith('c') && 'eiy'.includes(v)) pre = pre.slice(0, -1) + 's';
+  if (pre.endsWith('g') && 'eiy'.includes(v) && pre.length > 0) pre = pre.slice(0, -1) + 'j';   // soft g: bi-o-lo-gy
   if (v === 'a' && next && /^[^aeiouy]+le$/i.test(next)) return pre + 'ay';   // ta-ble, ca-ble, ma-ple
   if (v === 'a') return last ? (pre ? pre + 'uh' : 'uh') : (pre ? pre + 'ah' : 'uh');  // open "a" is usually a schwa (Sa-ra-to-ga)
-  if (v === 'y' && last) return pre + 'ee';  // de-mo-cra-cy ends in "see"
-  const NAME = { e: 'ee', i: pre ? 'y' : 'eye', o: 'oh', u: pre ? 'oo' : 'you', y: pre ? 'y' : 'why' };
-  return pre + NAME[v];
+  if (v === 'y' && last) return longVowel(pre, 'e');  // de-mo-cra-cy ends in "see"
+  return longVowel(pre, v === 'y' ? 'i' : v);
+}
+// Open syllables say the vowel's name. Hand the voice a real word that sounds that way ("bow", "toe", "my"),
+// because made-up spellings like "boh" or "sy" get spelled out letter by letter by some voices.
+const LONG_SOUNDS = {
+  o: { '': 'oh', b: 'bow', d: 'doe', f: 'foe', g: 'go', h: 'hoe', j: 'joe', k: 'koh', l: 'low', m: 'mow', n: 'no', p: 'poe', r: 'row', s: 'so', t: 'toe', v: 'voh', w: 'woe', z: 'zoe',
+       th: 'though', sh: 'show', kr: 'crow', gr: 'grow', fl: 'flow', bl: 'blow', gl: 'glow', sl: 'slow', sn: 'snow', st: 'stow', pr: 'pro', tr: 'trow', thr: 'throw', kl: 'cloh', kn: 'no', dr: 'dro' },
+  i: { '': 'eye', b: 'by', d: 'die', f: 'fie', g: 'guy', h: 'high', l: 'lie', m: 'my', n: 'nigh', p: 'pie', r: 'rye', s: 'sigh', t: 'tie', v: 'vie', w: 'why', k: 'kye',
+       th: 'thigh', sh: 'shy', fl: 'fly', fr: 'fry', tr: 'try', dr: 'dry', kr: 'cry', pr: 'pry', sp: 'spy', st: 'sty', sk: 'sky', pl: 'ply', sl: 'sly', spr: 'spry' },
+  e: { '': 'ee', b: 'bee', d: 'dee', f: 'fee', g: 'ghee', k: 'key', l: 'lee', m: 'me', n: 'knee', p: 'pea', r: 'ree', s: 'see', t: 'tea', v: 'vee', w: 'we', z: 'zee', j: 'gee',
+       th: 'thee', sh: 'she', tr: 'tree', fr: 'free', fl: 'flee', pl: 'plea', thr: 'three', sp: 'spree', kl: 'clee', gl: 'glee', dr: 'dree' },
+  u: { '': 'you', b: 'boo', d: 'do', f: 'few', g: 'goo', k: 'coo', l: 'loo', m: 'moo', n: 'new', p: 'pew', r: 'rue', s: 'sue', t: 'too', z: 'zoo',
+       ch: 'chew', sh: 'shoe', kl: 'clue', bl: 'blue', fl: 'flew', gl: 'glue', tr: 'true', kr: 'crew', dr: 'drew', st: 'stew' }
+};
+function longVowel(pre, v) {
+  const key = pre.replace(/ph/g, 'f').replace(/c(?!h)/g, 'k'), table = LONG_SOUNDS[v] || {};
+  if (table[key]) return table[key];
+  return pre + ({ o: 'oh', i: 'y', e: 'ee', u: 'oo' }[v] || v);
 }
 function sayText(term, syl, say) {
   if (say) return say;
