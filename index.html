@@ -199,7 +199,7 @@ function save(changedDeck) {
 // so the teacher who shared the deck (only them) can see it in "How are my students doing?".
 const progressTimers = {};
 function queueProgress(d) {
-  if (!user || !window.FB) return;
+  if (!user || !window.FB || isTeacher()) return;   // a teacher's copy doesn't show up as a "student"
   clearTimeout(progressTimers[d.id]);
   progressTimers[d.id] = setTimeout(() => {
     FB.set('progress/' + d.fromCode + '/' + user.uid, {
@@ -786,14 +786,14 @@ let view = 'home', state = {};
 function go(v, s = {}) { stopListening(); hush(); if (v !== 'create') releaseMic(); else if (recorder) { try { recorder.stop(); } catch (_) {} } view = v; state = s; render(); window.scrollTo(0, 0); }
 function goBack() {
   if (view === 'create' && state.step > 1 && state.step < 5 && !confirm('Leave without saving this card?')) return;
-  if (['create', 'study', 'quiz', 'edit', 'print', 'timeline', 'practice', 'progress'].includes(view)) go('deck', { deckId: state.deckId }); else go('home');
+  if (['create', 'study', 'quiz', 'edit', 'print', 'timeline', 'practice', 'progress'].includes(view) && !(view === 'progress' && !state.deckId)) go('deck', { deckId: state.deckId }); else go('home');
 }
 const deck = () => DB.decks.find(d => d.id === state.deckId);
 const card = id => (deck() || { cards: [] }).cards.find(c => c.id === id);
 function render() {
   document.body.classList.toggle('easy', !!DB.settings.easy);
   $('backBtn').style.visibility = view === 'home' ? 'hidden' : 'visible';
-  ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings, print: vPrint, timeline: vTimeline, getDeck: vGetDeck, practice: vPractice, progress: vProgress })[view]();
+  ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings, print: vPrint, timeline: vTimeline, getDeck: vGetDeck, practice: vPractice, progress: vProgress, library: vLibrary })[view]();
   hydrateImages();
 }
 
@@ -809,7 +809,8 @@ function vHome() {
       ${signInError ? `<div class="msg try">${esc(signInError)}</div>` : ''}</div>`;
   if (user) h += `<p class="muted" style="margin-top:0">☁️ Signed in as ${esc(user.displayName || user.email)}${cloudError ? ' · <b>Can\'t reach your account right now. Decks are saved on this device.</b>' : ''}</p>`;
   h += `<button class="primary big" onclick="go('newDeck')">＋ New deck</button>
-    <button class="big mt" onclick="go('getDeck')">🔗 Get a deck from my teacher</button>`;
+    <button class="big mt" onclick="go('getDeck')">🔗 ${isTeacher() ? 'Get a shared deck (code)' : 'Get a deck from my teacher'}</button>
+    ${isTeacher() ? `<button class="big mt" onclick="openLibrary()">📚 Teacher library</button>` : ''}`;
   if (memOnly) h += `<div class="msg try">This browser can't save right now. Use 💾 Save backup file on each deck to keep them.</div>`;
   if (!DB.decks.length) h += `<div class="panel mt center"><p>No decks yet.</p><p class="muted">Make a deck for each class, like “Biology – Cells.”</p></div>`;
   Object.keys(bySub).sort().forEach(s => {
@@ -863,7 +864,7 @@ function vDeck() {
         <datalist id="rnSubs">${subs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
         <div class="row mt"><button class="primary grow" onclick="renameDeck()">Save</button><button class="grow" onclick="state.renaming=false;render()">Cancel</button></div></div>`
     : `<div class="panel deckhead"><div class="grow"><div style="font-size:1.25em;font-weight:700">${esc(d.name)}</div>
-      <div class="muted"><span class="pill">${esc(d.subject)}</span>${n} card${n === 1 ? '' : 's'}${st ? ` · ⭐ ${st}` : ''}${d.fromCode ? ' · from your teacher' : ''}</div></div>
+      <div class="muted"><span class="pill">${esc(d.subject)}</span>${n} card${n === 1 ? '' : 's'}${st ? ` · ⭐ ${st}` : ''}${d.fromCode && !isTeacher() ? ' · from your teacher' : ''}${d.fromTeacher ? ' · copied from ' + esc(d.fromTeacher) : ''}</div></div>
       <button onclick="state.renaming=true;render();$('rnName').select()" aria-label="Rename deck">✏️ Rename</button></div>`;
   h += `<div class="panel"><b>📚 Study tools</b>
       ${n ? '' : '<p class="muted" style="margin:6px 0 0">Add a card below to start studying.</p>'}
@@ -889,7 +890,7 @@ function vDeck() {
   h += `</div>`;
   if (isTeacher()) {
     const sh = sharesOf(d);
-    h += `<div class="panel"><b>🔗 Share with students</b> <span class="pill">Teachers only</span>`;
+    h += `<div class="panel"><b>🔗 Share</b> <span class="pill">Teachers only</span><p style="margin:10px 0 0"><b>With students</b></p>`;
     if (sh.length) {
       h += `<p class="muted" style="margin:6px 0 4px">Students tap <b>Get a deck from my teacher</b> and type their class's code.</p>`;
       sh.forEach(x => {
@@ -910,7 +911,11 @@ function vDeck() {
         <div class="row"><input id="classLabel" class="grow" style="width:auto" placeholder="Period 2" autocomplete="off" onkeydown="if(event.key==='Enter')addClassCode()">
         <button class="primary" onclick="addClassCode()">Get a share code</button></div>`;
     }
-    h += `${state.shareMsg ? `<div class="msg info">${esc(state.shareMsg)}</div>` : ''}</div>`;
+    h += `<hr><b>📚 Teacher library</b>
+      <p class="muted" style="margin:4px 0 10px">${d.libId ? 'Other teachers can find and copy this deck.' : 'Let other teachers find and copy this deck, so nobody has to make it from scratch.'}</p>
+      ${d.libId ? `<div class="optrow" style="margin-top:0"><button onclick="publishToLibrary()">🔄 Update in library</button><button class="danger" onclick="removeFromLibrary()">Remove from library</button></div>`
+        : `<button onclick="publishToLibrary()">📚 Add to Teacher library</button>`}
+      ${state.shareMsg ? `<div class="msg info">${esc(state.shareMsg)}</div>` : ''}</div>`;
   }
   h += `<details class="panel opts" ${state.optsOpen ? 'open' : ''} ontoggle="state.optsOpen=this.open"><summary>⚙️ Deck options</summary>
       <p style="margin:14px 0 0"><b>🎨 Card style</b> <span class="muted">${esc(themeOf(d).name)}</span></p>${swatchesHTML(themeOf(d).id, 'setTheme')}
@@ -1643,17 +1648,18 @@ async function removeClassCode(code) {
   d.shares = sharesOf(d).filter(y => y.code !== code); save(d); render();
 }
 function vGetDeck() {
-  $('title').textContent = 'Get a deck from my teacher';
+  $('title').textContent = isTeacher() ? 'Get a shared deck' : 'Get a deck from my teacher';
   if (!user) {
     $('app').innerHTML = `<div class="panel"><b>Sign in first</b><p class="muted">Sign in with your school account to get a deck from your teacher.</p>
       ${window.FB ? `<button class="primary" onclick="signIn()">Sign in with Google</button>` : ''}</div>`;
     return;
   }
-  $('app').innerHTML = `<div class="panel"><label for="gcode">Type the code your teacher gave you</label>
+  $('app').innerHTML = `<div class="panel"><label for="gcode">${isTeacher() ? 'Type the deck\'s share code' : 'Type the code your teacher gave you'}</label>
     <input id="gcode" class="code" style="font-size:2em" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123"
       onkeydown="if(event.key==='Enter')getDeck()">
     <button class="primary big mt" onclick="getDeck()">📥 Get the deck</button><div id="gmsg"></div>
-    <p class="muted" style="margin-top:14px">ℹ️ Your teacher will be able to see which words in their deck you star or miss, so they know what to teach again.</p></div>`;
+    ${isTeacher() ? `<p class="muted" style="margin-top:14px">You'll get your own copy to edit and share with your classes. Tip: the 📚 Teacher library has decks other teachers have shared.</p>`
+      : `<p class="muted" style="margin-top:14px">ℹ️ Your teacher will be able to see which words in their deck you star or miss, so they know what to teach again.</p>`}</div>`;
   $('gcode').focus();
 }
 async function getDeck() {
@@ -1664,8 +1670,13 @@ async function getDeck() {
   try { sh = await FB.get('shared/' + code); } catch (e) { m.innerHTML = `<div class="msg try">Couldn't look it up. (${esc(e.code || e.message)})</div>`; return; }
   if (!sh || !sh.cards) { m.innerHTML = `<div class="msg try">No deck has the code <b>${esc(code)}</b>. Check the letters and try again.</div>`; return; }
   if (DB.decks.some(d => d.fromCode === code) && !confirm('You already have this deck. Get another fresh copy?')) return;
-  const nd = { id: uid(), fromLabel: sh.label ? String(sh.label) : '', name: String(sh.name || 'Teacher deck'), subject: String(sh.subject || 'Other'), theme: THEMES.some(t => t.id === sh.theme) ? sh.theme : 'mint', fromCode: code, cards: [] };
-  (Array.isArray(sh.cards) ? sh.cards : Object.values(sh.cards)).forEach(c => {
+  const nd = copyFromSnapshot(sh, { fromLabel: sh.label ? String(sh.label) : '', fromCode: code });
+  go('deck', { deckId: nd.id });
+}
+// Make my own deck from a shared snapshot (share code or Teacher library)
+function copyFromSnapshot(sh, extra) {
+  const nd = { id: uid(), name: String(sh.name || 'Teacher deck'), subject: String(sh.subject || 'Other'), theme: THEMES.some(t => t.id === sh.theme) ? sh.theme : 'mint', cards: [], ...extra };
+  (Array.isArray(sh.cards) ? sh.cards : Object.values(sh.cards || {})).forEach(c => {
     if (!c || !c.term) return;
     const n = { id: uid(), term: String(c.term), def: String(c.def || ''), star: false, created: c.created || Date.now() };
     if (c.syl) n.syl = c.syl; if (c.say) n.say = c.say; if (c.ex) n.ex = c.ex; if (c.when) n.when = c.when;
@@ -1674,7 +1685,67 @@ async function getDeck() {
     nd.cards.push(n);
   });
   DB.decks.push(nd); save(nd);
-  go('deck', { deckId: nd.id });
+  return nd;
+}
+
+/* ---------- Teacher library (teachers only) ----------
+   libraryIndex/<id> = small listing; libraryDecks/<id> = the full deck. Only @hill-murray.org can read or write. */
+async function publishToLibrary() {
+  const d = deck(); if (!isTeacher() || !window.FB) return;
+  shareStatus('Adding to the Teacher library…');
+  try {
+    const id = d.libId || uid(), snap = await deckSnapshot(d);
+    await FB.set('libraryDecks/' + id, snap);
+    await FB.set('libraryIndex/' + id, { owner: user.uid, teacher: user.displayName || user.email, name: d.name, subject: d.subject,
+      count: d.cards.length, preview: d.cards.slice(0, 6).map(c => c.term), pics: d.cards.some(c => c.imgId || c.hand), updatedAt: Date.now() });
+    d.libId = id; save(d);
+    shareStatus('✅ ' + (d.libPublished ? 'Updated in' : 'Added to') + ' the Teacher library.'); d.libPublished = true; save(d);
+  } catch (e) { shareStatus('That didn\'t work.' + (DEBUG ? ' (' + (e.code || e.message) + ')' : '')); }
+}
+async function removeFromLibrary() {
+  const d = deck(); if (!d.libId || !confirm('Remove "' + d.name + '" from the Teacher library? Teachers who already copied it keep their copies.')) return;
+  try { await FB.set('libraryIndex/' + d.libId, null); await FB.set('libraryDecks/' + d.libId, null); } catch (_) {}
+  delete d.libId; delete d.libPublished; save(d); shareStatus('Removed from the Teacher library.');
+}
+async function openLibrary() {
+  if (!isTeacher()) return;
+  go('library', { loading: true, q: '' });
+  try { state.items = Object.entries((await FB.get('libraryIndex')) || {}).map(([id, x]) => ({ id, ...x })); } catch (e) { state.err = e.code || e.message; }
+  state.loading = false; if (view === 'library') render();
+}
+function vLibrary() {
+  $('title').textContent = '📚 Teacher library';
+  if (!isTeacher()) return go('home');
+  const s = state;
+  if (s.loading) { $('app').innerHTML = `<div class="panel">Loading…</div>`; return; }
+  if (s.err) { $('app').innerHTML = `<div class="panel"><div class="msg try">Couldn't load the library.${techCode(s.err)}</div><button onclick="openLibrary()">Try again</button></div>`; return; }
+  const q = (s.q || '').toLowerCase();
+  const items = (s.items || []).filter(x => !q || [x.name, x.subject, x.teacher, ...(x.preview || [])].join(' ').toLowerCase().includes(q))
+    .sort((a, b) => (a.subject || '').localeCompare(b.subject || '') || (b.updatedAt || 0) - (a.updatedAt || 0));
+  let h = `<div class="panel"><p class="muted" style="margin:0 0 10px">Decks other teachers have shared. Copy one to get your own version to edit and share with your classes.</p>
+    <input id="libQ" placeholder="🔍 Search by class, deck, word or teacher" value="${esc(s.q || '')}" oninput="state.q=this.value;render();const i=$('libQ');i.focus();i.setSelectionRange(i.value.length,i.value.length)"></div>`;
+  if (!(s.items || []).length) h += `<div class="panel"><p>The library is empty so far.</p><p class="muted">Open one of your decks and tap <b>📚 Add to Teacher library</b> to share it with other teachers.</p></div>`;
+  else if (!items.length) h += `<div class="panel"><p class="muted">No decks match “${esc(s.q)}”.</p></div>`;
+  let sub = null;
+  items.forEach(x => {
+    if (x.subject !== sub) { sub = x.subject; h += `<div class="subject">${esc(sub || 'Other')}</div>`; }
+    const mine = user && x.owner === user.uid;
+    h += `<div class="panel" style="margin-bottom:10px"><div class="sechead"><b>${esc(x.name)}</b>
+        <button class="${mine ? '' : 'primary'}" ${mine ? 'disabled' : ''} onclick="copyFromLibrary('${x.id}')">${mine ? 'Yours' : '📥 Copy to my decks'}</button></div>
+      <div class="muted" style="font-size:.85em">${esc(x.teacher || '')} · ${x.count || 0} card${x.count === 1 ? '' : 's'}${x.pics ? ' · 🖼️ pictures' : ''} · updated ${ago(x.updatedAt || 0)}</div>
+      ${(x.preview || []).length ? `<div class="chips">${x.preview.map(t => `<span style="background:#eef2f1;border-color:var(--steel)">${esc(t)}</span>`).join('')}${x.count > x.preview.length ? `<span style="background:none;border:none">+${x.count - x.preview.length} more</span>` : ''}</div>` : ''}</div>`;
+  });
+  $('app').innerHTML = h;
+}
+async function copyFromLibrary(id) {
+  const x = (state.items || []).find(y => y.id === id);
+  if (DB.decks.some(d => d.fromLib === id) && !confirm('You already copied this deck. Make another copy?')) return;
+  try {
+    const sh = await FB.get('libraryDecks/' + id);
+    if (!sh) { alert('That deck isn\'t in the library anymore.'); return openLibrary(); }
+    const nd = copyFromSnapshot(sh, { fromLib: id, fromTeacher: x ? x.teacher : '' });
+    go('deck', { deckId: nd.id });
+  } catch (e) { alert('Copying didn\'t work.' + (DEBUG ? ' (' + (e.code || e.message) + ')' : '')); }
 }
 
 /* ---------- How are my students doing? (teacher only) ---------- */
