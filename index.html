@@ -185,7 +185,7 @@ let memOnly = false;
 function load() {
   try {
     const s = localStorage.getItem(KEY);
-    if (s) { const d = JSON.parse(s); DB.decks = d.decks || []; DB.dict = d.dict || {}; Object.assign(DB.settings, d.settings || {}); }
+    if (s) { const d = JSON.parse(s); DB.decks = d.decks || []; DB.dict = d.dict || {}; DB.okWords = d.okWords || []; Object.assign(DB.settings, d.settings || {}); }
   } catch (e) { memOnly = true; }
 }
 function saveLocal() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { memOnly = true; } }
@@ -194,6 +194,7 @@ function save(changedDeck) {
   if (changedDeck) changedDeck.updatedAt = Date.now();
   saveLocal(); queueCloud();
   if (changedDeck && changedDeck.fromCode) queueProgress(changedDeck);
+  if (changedDeck && isTeacher()) queueTerms(changedDeck);
 }
 // For decks copied from a teacher's share code: report which words this student starred or missed,
 // so the teacher who shared the deck (only them) can see it in "How are my students doing?".
@@ -285,7 +286,7 @@ function startCloud() {
       await FB.signOut(); return;
     }
     user = u; cloudReady = false;
-    if (u) { setSync('saving'); await syncFromCloud(); loadSchoolDict(); }
+    if (u) { setSync('saving'); await syncFromCloud(); loadSchoolDict(); loadSchoolTerms(); }
     else setSync('off');
     if (SAFE_RERENDER.includes(view)) render();
   });
@@ -440,10 +441,31 @@ function removeWordFix(key, school) {
 const lettersOf = t => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 function sylText(term, syl) { return syl && lettersOf(syl) === lettersOf(term) ? syl : autoSyl(term); }
 function sylWords(term, syl) { return sylText(term, syl).split(/\s+/).filter(Boolean).map(w => w.split('-').filter(Boolean)); }
-function sylChips(term, syl) {
-  let n = 0;
-  return sylWords(term, syl).map(ws => ws.map(p => `<span data-i="${n++}">${esc(p)}</span>`).join('<i>·</i>')).join('<b class="gap"></b>');
+// Syllable help for the current deck: 'auto' (only words with 3+ syllables are broken up), 'always', or 'off'
+const sylMode = () => { const d = deck(); return (d && d.sylMode) || 'auto'; };
+// What to show and say for each piece. In Auto, short words stay whole ("Battle of Lex·ing·ton").
+function sylItems(term, syl, say) {
+  const words = String(term || '').trim().split(/\s+/).filter(Boolean), sw = sylWords(term, syl), mode = sylMode();
+  const sayWords = sayText(term, syl, say).split(/\s+/);
+  const items = [];
+  words.forEach((w, i) => {
+    const ws = sw[i] || [w];
+    if (mode === 'always' || ws.length >= 3) {
+      const sp = sayWords.length === words.length ? sayWords[i].split('-') : ws;
+      ws.forEach((p, j) => items.push({ show: p, speak: sp[j] || p, word: i }));
+    } else items.push({ show: w, speak: w, word: i, whole: true });
+  });
+  return items;
 }
+function sylChips(term, syl) {
+  let html = '', lastWord = -1;
+  sylItems(term, syl).forEach((it, n) => {
+    if (lastWord !== -1) html += it.word !== lastWord ? '<b class="gap"></b>' : '<i>·</i>';
+    html += `<span data-i="${n}">${esc(it.show)}</span>`; lastWord = it.word;
+  });
+  return html;
+}
+const hasSplits = (term, syl) => sylItems(term, syl).some(it => !it.whole);
 let partsTok = 0;
 // How a syllable is handed to the voice. Open syllables (ending in one vowel) say the vowel's name,
 // so "mi" → "my", "to" → "toe", "the" → "thee"; a soft c before e/i/y becomes s ("cy" → "sigh").
@@ -495,8 +517,8 @@ function sayText(term, syl, say) {
 function sayParts(term, syl, elId, say) {
   if (!hasTTS || !term) return;
   speechSynthesis.cancel();
-  const tok = ++partsTok, shown = sylWords(term, syl).flat(), v = pickVoice();
-  const parts = sayText(term, syl, say).split(/[\s-]+/).filter(Boolean);
+  const tok = ++partsTok, items = sylItems(term, syl, say), v = pickVoice();
+  const parts = items.map(it => it.speak);
   const el = elId ? $(elId) : null;
   if (el) el.innerHTML = sylChips(term, syl);
   const light = i => el && el.querySelectorAll('span').forEach(s => s.classList.toggle('on', i === 'all' || +s.dataset.i === i));
@@ -511,7 +533,7 @@ function sayParts(term, syl, elId, say) {
   let i = 0;
   const next = () => {
     if (tok !== partsTok) return;
-    if (i < parts.length) { light(Math.min(i, shown.length - 1)); sayOne(parts[i], Math.max(0.55, DB.settings.rate * 0.8), () => { i++; setTimeout(next, 500); }); }
+    if (i < parts.length) { light(i); sayOne(parts[i], Math.max(0.55, DB.settings.rate * 0.8), () => { i++; setTimeout(next, 500); }); }
     else { light('all'); sayOne(term, DB.settings.rate, () => {}); }
   };
   next();
@@ -918,6 +940,9 @@ function vDeck() {
       ${state.shareMsg ? `<div class="msg info">${esc(state.shareMsg)}</div>` : ''}</div>`;
   }
   h += `<details class="panel opts" ${state.optsOpen ? 'open' : ''} ontoggle="state.optsOpen=this.open"><summary>⚙️ Deck options</summary>
+      <p style="margin:14px 0 4px"><b>🔤 Syllable help</b></p>
+      <div class="seg2">${[['auto', 'Auto'], ['always', 'Always'], ['off', 'Off']].map(([k, l]) => `<button class="${sylMode() === k ? 'on' : ''}" onclick="setSylMode('${k}')">${l}</button>`).join('')}</div>
+      <p class="muted" style="margin:0">${{ auto: 'Long words (3+ syllables) are broken into syllables. Short words and names like “Battle of” are read whole.', always: 'Every word is broken into syllables.', off: 'No syllable breakdown. 🐢 reads the word slowly instead.' }[sylMode()]}</p>
       <p style="margin:14px 0 0"><b>🎨 Card style</b> <span class="muted">${esc(themeOf(d).name)}</span></p>${swatchesHTML(themeOf(d).id, 'setTheme')}
       <div class="optrow"><button ${n ? '' : 'disabled'} onclick="go('print',{deckId:'${d.id}',layout:'fold',starredOnly:false,saveInk:false})">🖨 Print &amp; cut</button>
         ${showBackups() ? `<button onclick="exportDeck()">💾 Save backup file</button>` : ''}</div>
@@ -931,6 +956,7 @@ function renameDeck() {
   if (isTeacher() && sharesOf(d).length) state.shareMsg = 'Renamed. Tap 🔄 Update so students who get the deck from now on see the new name.';
   render();
 }
+function setSylMode(m) { const d = deck(); d.sylMode = m; save(d); render(); }
 function speakCard(id, side) { const c = card(id); if (c) speak(side === 'term' ? c.term : c.def); }
 function toggleStar(id) { const c = card(id); if (!c) return; c.star = !c.star; save(deck()); render(); }
 function deleteDeck() {
@@ -985,7 +1011,8 @@ function sayStepHTML(s, nav) {
   return `${s.status === 'good' ? '' : hearRow()}${msg}${hearMe}${actions}`;
 }
 function hearRow() {
-  return `<div class="row" style="justify-content:center"><button onclick="speak(state.term)">🔊 Hear it</button><button onclick="sayParts(state.term,state.syl,'sylShow',state.say)">🐢 Syllables</button></div>
+  if (sylMode() === 'off') return `<div class="row" style="justify-content:center"><button onclick="speak(state.term)">🔊 Hear it</button><button onclick="speak(state.term,true)">🐢 Slow</button></div>`;
+  return `<div class="row" style="justify-content:center"><button onclick="speak(state.term)">🔊 Hear it</button><button onclick="sayParts(state.term,state.syl,'sylShow',state.say)">🐢 ${hasSplits(state.term, state.syl) ? 'Syllables' : 'Slow'}</button></div>
     <div id="sylShow" class="sylshow">${sylChips(state.term, state.syl)}</div>`;
 }
 function vCreate() {
@@ -995,24 +1022,26 @@ function vCreate() {
   if (s.step === 1) {
     h = `<div class="panel">${stepsBar(1)}<div class="steptitle">Step 1 of 4 · Type the word</div>
       <input id="term" class="mt" value="${esc(s.term)}" placeholder="Type the word" autocomplete="off" autocapitalize="off" spellcheck="true"
-        onkeydown="if(event.key==='Enter')toStep2()">
+        oninput="spellCheckInput('term','spellMsg')" onkeydown="if(event.key==='Enter')toStep2()">
+      <div id="spellMsg"></div>
       <div class="row mt"><button onclick="speak($('term').value.trim())">🔊 Read it to me</button></div>
       ${s.err ? `<div class="msg try">${esc(s.err)}</div>` : ''}
       <button class="primary big mt" onclick="toStep2()">Next →</button></div>`;
-    $('app').innerHTML = h; $('term').focus(); return;
+    $('app').innerHTML = h; $('term').focus(); if (s.term) spellCheckInput('term', 'spellMsg'); loadWords(); return;
   }
   if (s.step === 2) {
     h = `<div class="panel">${stepsBar(2)}<div class="steptitle">Step 2 of 4 · Listen</div>
       <div class="term">${esc(s.term)}</div>${hearRow()}
-      <p class="center muted">Syllables look wrong? <button class="linkbtn" onclick="fixSyl()">✏️ Fix them</button><br>
-        A part sounds wrong? <button class="linkbtn" onclick="fixSay()">🔈 Fix how it sounds</button></p>
+      ${sylMode() === 'off' ? '' : `<p class="center muted">Syllables look wrong? <button class="linkbtn" onclick="fixSyl()">✏️ Fix them</button><br>
+        A part sounds wrong? <button class="linkbtn" onclick="fixSay()">🔈 Fix how it sounds</button></p>`}
       <p class="center muted">Listen to how it sounds. Then you'll say it.</p>
       <button class="primary big" onclick="toStep3()">I'm ready to say it →</button>
       <button class="big mt" onclick="state.step=1;render()">← Change the word</button></div>`;
   }
   if (s.step === 3) {
     h = `<div class="panel">${stepsBar(3)}<div class="steptitle">Step 3 of 4 · Say it</div>
-      <div class="term">${esc(s.term)}</div>${sayStepHTML(s, { good: 'toStep4(false)', goodLabel: 'Flip the card →', move: 'toStep4(true)', skip: 'toStep4(false)', skipLabel: 'Skip this step →' })}</div>`;
+      <div class="term">${esc(s.term)}</div>${s.spellFix && s.status === 'good' ? `<div class="msg info">📝 The computer spelled it <b>${esc(s.spellFix)}</b>. Is that the right spelling?
+        <div class="row mt"><button class="primary" onclick="useHeardSpelling()">✓ Yes, use “${esc(s.spellFix)}”</button><button onclick="state.spellFix=null;render()">No, mine is right</button></div></div>` : ''}${sayStepHTML(s, { good: 'toStep4(false)', goodLabel: 'Flip the card →', move: 'toStep4(true)', skip: 'toStep4(false)', skipLabel: 'Skip this step →' })}</div>`;
     $('app').innerHTML = h; bindSayBox(); return;
   }
   if (s.step === 4) {
@@ -1047,6 +1076,123 @@ function toStep2() {
   if (t !== state.term || !state.syl) Object.assign(state, { syl: autoSyl(t), sylEdited: false, say: '' });
   Object.assign(state, { term: t, err: '', step: 2 }); render(); speak(t);
 }
+/* ---------- Spelling help ----------
+   Checks typed words against (1) words in teachers' decks and the school word list, then (2) an English word list
+   (words.txt, loaded only when needed). It suggests, never blocks. Capitalized words not in any list are treated as names. */
+let WORDS = null, wordsLoading = null, SCHOOL_TERMS = {};
+try { SCHOOL_TERMS = JSON.parse(localStorage.getItem('sayit-school-terms') || '{}'); } catch (_) {}
+function loadWords() {
+  if (WORDS) return Promise.resolve();
+  return wordsLoading || (wordsLoading = fetch('words.txt').then(r => r.ok ? r.text() : '').then(t => { WORDS = new Set(t.split('\n').filter(Boolean)); })
+    .catch(() => { WORDS = new Set(); }));
+}
+async function loadSchoolTerms() {
+  if (!window.FB || !user) return;
+  try { SCHOOL_TERMS = (await FB.get('terms')) || {}; localStorage.setItem('sayit-school-terms', JSON.stringify(SCHOOL_TERMS)); } catch (_) {}
+}
+// Teachers' deck words become "known" spellings for everyone
+let termsTimer = null;
+function queueTerms(d) {
+  if (!isTeacher() || !window.FB || !d) return;
+  clearTimeout(termsTimer);
+  termsTimer = setTimeout(() => {
+    const up = {};
+    d.cards.forEach(c => String(c.term).split(/\s+/).forEach(w => {
+      const k = lettersOf(w), clean = w.replace(/[^\w'-]/g, '');
+      if (k.length >= 3 && !/\d/.test(k) && SCHOOL_TERMS[k] !== clean) up[k] = clean;
+    }));
+    if (!Object.keys(up).length) return;
+    Object.assign(SCHOOL_TERMS, up);
+    FB.update('terms', up).catch(e => console.warn('terms', e));
+  }, 2000);
+}
+function knownTerms() {
+  const m = new Map();
+  Object.values(SCHOOL_TERMS || {}).forEach(w => m.set(lettersOf(w), w));
+  Object.values(SCHOOL_DICT || {}).forEach(e => e && e.w && m.set(lettersOf(e.w), e.w));
+  DB.decks.filter(d => d.fromCode || d.fromLib || isTeacher()).forEach(d => d.cards.forEach(c => String(c.term).split(/\s+/).forEach(w => {
+    const k = lettersOf(w); if (k.length >= 3) m.set(k, w.replace(/[^\w'-]/g, ''));
+  })));
+  return m;
+}
+function isKnownWord(w, known) {
+  const k = lettersOf(w);
+  if (k.length < 3 || /\d/.test(k) || (DB.okWords || []).includes(k) || known.has(k)) return true;
+  if (!WORDS || !WORDS.size) return true;   // no word list yet: don't nag
+  return WORDS.has(k) || (k.endsWith('s') && WORDS.has(k.slice(0, -1))) || (k.endsWith('es') && WORDS.has(k.slice(0, -2)));
+}
+function suggestFor(w, known, namesOnly) {
+  const k = lettersOf(w), kSound = soundKey(k), limit = k.length <= 5 ? 1 : 2;
+  let best = null, bd = 99;
+  // Closest by letters; ties go to words that sound the same and start the same way (membrain → membrane, not madbrain)
+  const consider = (cand, show, bonus) => {
+    if (Math.abs(cand.length - k.length) > 2) return;
+    const raw = lev(cand, k); if (raw > limit) return;
+    let pre = 0; while (pre < cand.length && cand[pre] === k[pre]) pre++;
+    const d = raw - bonus - (soundKey(cand) === kSound ? 0.6 : 0) - Math.min(pre, 6) * 0.03;
+    if (d < bd) { bd = d; best = show; }
+  };
+  known.forEach((show, cand) => consider(cand, show, 0.5));
+  if (!namesOnly && WORDS) for (const cand of WORDS) { if (cand[0] !== k[0] && cand[1] !== k[1]) continue; consider(cand, cand, 0); }
+  // Spelled the way it sounds (constitushun → constitution): same sound skeleton, closest letters
+  if (!best && k.length >= 6) {
+    let bl = 99;
+    const sameStart = c => c[0] === k[0] || (k[0] === 'f' && c.startsWith('ph')) || ((k[0] === 'k' || k[0] === 's') && c[0] === 'c') || (k[0] === 'n' && c.startsWith('kn')) || (k[0] === 'r' && c.startsWith('wr'));
+    const tryCand = (cand, show) => { if (!sameStart(cand) || Math.abs(cand.length - k.length) > 3) return; if (soundKey(cand) !== kSound) return; const l = lev(cand, k); if (l < bl) { bl = l; best = show; } };
+    known.forEach((show, cand) => tryCand(cand, show));
+    if (!best && !namesOnly && WORDS) for (const cand of WORDS) tryCand(cand, cand);
+    if (bl > Math.ceil(k.length / 2)) best = null;
+  }
+  return best;
+}
+// Problems in a term: [{ word, fix }] (fix is null when nothing close is found)
+function spellIssues(term) {
+  const known = knownTerms(), out = [];
+  String(term || '').trim().split(/\s+/).forEach(w => {
+    const clean = w.replace(/^[^\w]+|[^\w]+$/g, '');
+    if (!clean || isKnownWord(clean, known)) return;
+    const isName = /^[A-Z]/.test(clean);
+    let fix = suggestFor(clean, known, isName);
+    if (fix && isName) fix = fix[0].toUpperCase() + fix.slice(1);
+    if (fix || !isName) out.push({ word: clean, fix });
+  });
+  return out;
+}
+let spellTimer = null;
+function spellCheckInput(inputId, msgId) {
+  clearTimeout(spellTimer);
+  spellTimer = setTimeout(async () => {
+    await loadWords();
+    const inp = $(inputId), box = $(msgId); if (!inp || !box) return;
+    const issues = spellIssues(inp.value);
+    box.innerHTML = issues.map(x => `<div class="msg try" style="font-weight:500">🤔 ${x.fix
+      ? `Did you mean <b>${esc(x.fix)}</b>?<div class="row mt"><button class="primary" onclick="useSpelling('${inputId}','${msgId}',${esc(JSON.stringify(x.word))},${esc(JSON.stringify(x.fix))})">✓ Use “${esc(x.fix)}”</button>`
+      : `Check the spelling of <b>${esc(x.word)}</b>. <button class="linkbtn" onclick="speak(${esc(JSON.stringify(x.word))})">🔊 Hear what you typed</button><div class="row mt">`}
+      <button onclick="okSpelling('${inputId}','${msgId}',${esc(JSON.stringify(x.word))})">It's spelled right</button></div></div>`).join('');
+  }, 600);
+}
+function useSpelling(inputId, msgId, word, fix) {
+  const inp = $(inputId);
+  inp.value = inp.value.split(/(\s+)/).map(p => p.replace(/^[^\w]+|[^\w]+$/g, '') === word ? p.replace(word, fix) : p).join('');
+  speak(inp.value.trim()); spellCheckInput(inputId, msgId);
+}
+function okSpelling(inputId, msgId, word) {
+  DB.okWords = [...new Set([...(DB.okWords || []), lettersOf(word)])]; save(); spellCheckInput(inputId, msgId);
+}
+// After "Say it": if the speech service spelled a misspelled word correctly, offer that spelling
+function heardSpelling(term, heard) {
+  if (!WORDS || !WORDS.size || view !== 'create' || !spellIssues(term).length) return null;
+  const h = String(heard || '').trim(), hw = h.split(/\s+/), tw = String(term).trim().split(/\s+/);
+  if (!h || lettersOf(h) === lettersOf(term) || hw.length !== tw.length) return null;
+  const known = knownTerms();
+  if (!hw.every(w => isKnownWord(w, known)) || lev(lettersOf(h), lettersOf(term)) > 3) return null;
+  return hw.map((w, i) => /^[A-Z]/.test(tw[i]) ? w[0].toUpperCase() + w.slice(1) : w.toLowerCase()).join(' ');
+}
+function useHeardSpelling() {
+  const t = state.spellFix; if (!t) return;
+  Object.assign(state, { term: t, syl: autoSyl(t), sylEdited: false, say: '', spellFix: null }); render(); speak(t);
+}
+
 const KEYBOARD_TIP = `<div class="msg info">💡 Want to talk instead of type? Tap the box, then tap the 🎤 on your keyboard.</div>`;
 function fixSyl() {
   const v = prompt('Type the syllables with dashes between them, like pho-to-syn-the-sis', sylText(state.term, state.syl));
@@ -1141,7 +1287,7 @@ function sayIt() {
       stopRec();
       if (state !== tok) return;
       state.listening = false; state.heard = text;
-      if (matches(state.term, alts)) state.status = 'good';
+      if (matches(state.term, alts)) { state.status = 'good'; state.spellFix = heardSpelling(state.term, text); }
       else { state.tries++; state.status = state.tries >= 3 ? 'out' : 'retry'; }
       render();
     },
@@ -1210,7 +1356,8 @@ function vEdit() {
   }
   $('app').innerHTML = `<div class="panel">
     <label for="eterm">Word</label>
-    <div class="row"><input id="eterm" class="grow" style="width:auto" value="${esc(c.term)}" autocapitalize="off"><button class="icon" onclick="speak($('eterm').value.trim())">🔊</button></div>
+    <div class="row"><input id="eterm" class="grow" style="width:auto" value="${esc(c.term)}" autocapitalize="off" oninput="spellCheckInput('eterm','espellMsg')"><button class="icon" onclick="speak($('eterm').value.trim())">🔊</button></div>
+    <div id="espellMsg"></div>
     <label for="esyl">Syllables</label>
     <div class="row"><input id="esyl" class="grow" style="width:auto" value="${esc(sylText(c.term, c.syl))}" autocapitalize="off" spellcheck="false">
       <button class="icon" aria-label="Hear the syllables" onclick="sayParts($('eterm').value.trim(),$('esyl').value.trim(),'esylShow',$('esay').value.trim())">🐢</button></div>
@@ -1439,7 +1586,7 @@ function vStudy() {
       ${s.flipped && c.hand ? imgTag(c.hand, 'handimg') : ''}${!s.flipped || c.def ? `<div class="txt">${esc(s.flipped ? c.def : c.term)}</div>` : ''}${s.flipped ? backExtras(c) + imgTag(c.imgId) : '<div id="studySyl" class="sylshow"></div>'}
       <div class="muted">Tap to flip</div></div>
     <div class="row"><button class="grow" onclick="readSide()">🔊 Read it</button>
-      <button class="grow" onclick="readSide(true)">🐢 ${s.flipped ? 'Slow' : 'Syllables'}</button>
+      <button class="grow" onclick="readSide(true)">🐢 ${s.flipped || sylMode() === 'off' || !hasSplits(c.term, c.syl) ? 'Slow' : 'Syllables'}</button>
       <button class="grow" onclick="toggleStar('${c.id}')">${c.star ? '⭐ Starred' : '☆ Star it'}</button></div>
     <div class="row mt"><button class="grow" ${s.i ? '' : 'disabled'} onclick="moveCard(-1)">← Back</button>
       <button class="grow primary" onclick="moveCard(1)">${s.i < s.list.length - 1 ? 'Next →' : 'Finish ✓'}</button></div>
@@ -1447,7 +1594,7 @@ function vStudy() {
 }
 function readSide(slow) {
   if (view !== 'study') return; const c = card(state.list[state.i]); if (!c) return;
-  if (slow && !state.flipped) return sayParts(c.term, c.syl, 'studySyl', c.say);
+  if (slow && !state.flipped && sylMode() !== 'off' && hasSplits(c.term, c.syl)) return sayParts(c.term, c.syl, 'studySyl', c.say);
   if (state.flipped && !c.def && !c.ex) return;   // handwritten only: nothing to read
   speak(state.flipped ? (c.def || '') + (c.ex ? '. Example: ' + c.ex : '') : c.term, slow);
 }
@@ -1494,7 +1641,8 @@ function vQuiz() {
   const c = card(s.order[s.i]), side = s.reverse ? 'term' : 'def';
   let h = `<p class="center muted">Question ${s.i + 1} of ${s.order.length} · Score ${s.score}</p><div class="panel center">`;
   if (!s.reverse) h += `<button class="primary big" onclick="speakCard('${c.id}','term')">🔊 Play the word</button>
-      <div class="row mt"><button class="grow" onclick="sayParts(card('${c.id}').term,card('${c.id}').syl,state.showWord||state.answered?'quizSyl':null,card('${c.id}').say)">🐢 Syllables</button>
+      <div class="row mt">${sylMode() === 'off' || !hasSplits(c.term, c.syl) ? `<button class="grow" onclick="speak(card('${c.id}').term,true)">🐢 Slow</button>`
+        : `<button class="grow" onclick="sayParts(card('${c.id}').term,card('${c.id}').syl,state.showWord||state.answered?'quizSyl':null,card('${c.id}').say)">🐢 Syllables</button>`}
         <button class="grow" onclick="state.showWord=!state.showWord;render()">${s.showWord ? '🙈 Hide word' : '👀 Show word'}</button></div>
       ${s.showWord || s.answered ? `<div class="term">${esc(c.term)}</div><div id="quizSyl" class="sylshow"></div>` : ''}`;
   else if (!c.def && c.hand) h += `<p style="margin:0 0 6px"><b>Read the meaning:</b></p>${imgTag(c.hand, 'handimg')}`;
@@ -1607,7 +1755,7 @@ async function deckSnapshot(d) {
     if (c.hand) { const hm = await getImage(c.hand); if (hm) x.handImg = hm; }
     cards.push(x);
   }
-  return { owner: user.uid, teacher: user.displayName || user.email, name: d.name, subject: d.subject, theme: d.theme || 'mint', cards, updatedAt: Date.now() };
+  return { sylMode: d.sylMode || 'auto', owner: user.uid, teacher: user.displayName || user.email, name: d.name, subject: d.subject, theme: d.theme || 'mint', cards, updatedAt: Date.now() };
 }
 function shareStatus(msg) { state.shareMsg = msg; if (view === 'deck') render(); }
 // Add a code for one class (the first one too)
@@ -1675,7 +1823,7 @@ async function getDeck() {
 }
 // Make my own deck from a shared snapshot (share code or Teacher library)
 function copyFromSnapshot(sh, extra) {
-  const nd = { id: uid(), name: String(sh.name || 'Teacher deck'), subject: String(sh.subject || 'Other'), theme: THEMES.some(t => t.id === sh.theme) ? sh.theme : 'mint', cards: [], ...extra };
+  const nd = { id: uid(), sylMode: ['auto', 'always', 'off'].includes(sh.sylMode) ? sh.sylMode : 'auto', name: String(sh.name || 'Teacher deck'), subject: String(sh.subject || 'Other'), theme: THEMES.some(t => t.id === sh.theme) ? sh.theme : 'mint', cards: [], ...extra };
   (Array.isArray(sh.cards) ? sh.cards : Object.values(sh.cards || {})).forEach(c => {
     if (!c || !c.term) return;
     const n = { id: uid(), term: String(c.term), def: String(c.def || ''), star: false, created: c.created || Date.now() };
