@@ -125,6 +125,11 @@ details.opts[open] > summary::after{content:' ▾'}
 .prow .grow{min-width:0}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .chips span{background:#fff6e0;border:1px solid #f0d58a;border-radius:999px;padding:2px 10px;font-size:.85em}
+.sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:20;display:flex;align-items:flex-start;justify-content:center;padding:70px 12px 12px;overflow:auto}
+.sheet-bg[hidden]{display:none}
+.sheet{background:#fff;border-radius:18px;max-width:640px;width:100%;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+.sheet hr{margin:16px 0}
+#deckMenuBtn{white-space:nowrap}
 .linkbtn{border:none;background:none;min-height:0;padding:0 4px;color:var(--emerald);text-decoration:underline;font-size:inherit}
 .cimg{display:block;max-width:100%;max-height:260px;margin:12px auto 0;border-radius:10px;object-fit:contain;background:#fff}
 .flip .cimg{max-height:200px}
@@ -166,6 +171,7 @@ details.opts[open] > summary::after{content:' ▾'}
   <button class="icon" id="backBtn" onclick="goBack()" aria-label="Back">←</button>
   <h1 id="title">Say It! Flashcards</h1>
   <span id="sync" style="font-size:.7em;white-space:nowrap" aria-live="polite"></span>
+  <button id="deckMenuBtn" onclick="openDeckMenu()" hidden aria-label="Deck options">⋯ Deck</button>
   <button class="icon" onclick="go('settings')" aria-label="Settings">⚙️</button>
 </header>
 <div id="frameNote" hidden style="background:#fff6e0;color:#6b4200;padding:12px 16px;text-align:center;font-weight:600">
@@ -174,6 +180,7 @@ details.opts[open] > summary::after{content:' ▾'}
      style="display:inline-block;margin:6px 0 0 8px;background:#046A38;color:#fff;padding:10px 16px;border-radius:12px;text-decoration:none">Open full version ↗</a>
 </div>
 <main id="app"></main>
+<div id="sheet" class="sheet-bg" hidden onclick="if(event.target===this)closeDeckMenu()"><div class="sheet" role="dialog" aria-label="Deck options"><div id="sheetBody"></div></div></div>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 
 <script src="firebase-bundle.js" defer></script>
@@ -815,8 +822,12 @@ const card = id => (deck() || { cards: [] }).cards.find(c => c.id === id);
 function render() {
   document.body.classList.toggle('easy', !!DB.settings.easy);
   $('backBtn').style.visibility = view === 'home' ? 'hidden' : 'visible';
+  const inDeck = DECK_VIEWS.includes(view) && !!deck();
+  $('deckMenuBtn').hidden = !inDeck;
+  if (!inDeck && menuOpen) closeDeckMenu();
   ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings, print: vPrint, timeline: vTimeline, getDeck: vGetDeck, practice: vPractice, progress: vProgress, library: vLibrary })[view]();
   hydrateImages();
+  if (menuOpen) renderSheet();
 }
 
 /* ---------- Home ---------- */
@@ -876,18 +887,8 @@ function vDeck() {
   $('title').textContent = d.name;
   const st = d.cards.filter(c => c.star).length, dated = d.cards.filter(c => yearVal(c.when) !== null).length;
   const n = d.cards.length, SHOW = 5, showAll = state.showAll || n <= SHOW + 1;
-  const subs = [...new Set(DB.decks.map(x => x.subject))];
-  let h = state.renaming
-    ? `<div class="panel"><b>✏️ Rename deck</b>
-        <label for="rnName">Deck name</label>
-        <input id="rnName" value="${esc(d.name)}" autocomplete="off" onkeydown="if(event.key==='Enter')renameDeck()">
-        <label for="rnSub">Class</label>
-        <input id="rnSub" list="rnSubs" value="${esc(d.subject)}" autocomplete="off" onkeydown="if(event.key==='Enter')renameDeck()">
-        <datalist id="rnSubs">${subs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
-        <div class="row mt"><button class="primary grow" onclick="renameDeck()">Save</button><button class="grow" onclick="state.renaming=false;render()">Cancel</button></div></div>`
-    : `<div class="panel deckhead"><div class="grow"><div style="font-size:1.25em;font-weight:700">${esc(d.name)}</div>
-      <div class="muted"><span class="pill">${esc(d.subject)}</span>${n} card${n === 1 ? '' : 's'}${st ? ` · ⭐ ${st}` : ''}${d.fromCode && !isTeacher() ? ' · from your teacher' : ''}${d.fromTeacher ? ' · copied from ' + esc(d.fromTeacher) : ''}</div></div>
-      <button onclick="state.renaming=true;render();$('rnName').select()" aria-label="Rename deck">✏️ Rename</button></div>`;
+  let h = `<div class="panel deckhead"><div class="grow"><div style="font-size:1.25em;font-weight:700">${esc(d.name)}</div>
+      <div class="muted"><span class="pill">${esc(d.subject)}</span>${n} card${n === 1 ? '' : 's'}${st ? ` · ⭐ ${st}` : ''}${d.fromCode && !isTeacher() ? ' · from your teacher' : ''}${d.fromTeacher ? ' · copied from ' + esc(d.fromTeacher) : ''}</div></div></div>`;
   h += `<div class="panel"><b>📚 Study tools</b>
       ${n ? '' : '<p class="muted" style="margin:6px 0 0">Add a card below to start studying.</p>'}
       <div class="tools">
@@ -939,21 +940,40 @@ function vDeck() {
         : `<button onclick="publishToLibrary()">📚 Add to Teacher library</button>`}
       ${state.shareMsg ? `<div class="msg info">${esc(state.shareMsg)}</div>` : ''}</div>`;
   }
-  h += `<details class="panel opts" ${state.optsOpen ? 'open' : ''} ontoggle="state.optsOpen=this.open"><summary>⚙️ Deck options</summary>
-      <p style="margin:14px 0 4px"><b>🔤 Syllable help</b></p>
-      <div class="seg2">${[['auto', 'Auto'], ['always', 'Always'], ['off', 'Off']].map(([k, l]) => `<button class="${sylMode() === k ? 'on' : ''}" onclick="setSylMode('${k}')">${l}</button>`).join('')}</div>
-      <p class="muted" style="margin:0">${{ auto: 'Long words (3+ syllables) are broken into syllables. Short words and names like “Battle of” are read whole.', always: 'Every word is broken into syllables.', off: 'No syllable breakdown. 🐢 reads the word slowly instead.' }[sylMode()]}</p>
-      <p style="margin:14px 0 0"><b>🎨 Card style</b> <span class="muted">${esc(themeOf(d).name)}</span></p>${swatchesHTML(themeOf(d).id, 'setTheme')}
-      <div class="optrow"><button ${n ? '' : 'disabled'} onclick="go('print',{deckId:'${d.id}',layout:'fold',starredOnly:false,saveInk:false})">🖨 Print &amp; cut</button>
-        ${showBackups() ? `<button onclick="exportDeck()">💾 Save backup file</button>` : ''}</div>
-      <hr><button class="danger" onclick="deleteDeck()">🗑 Delete this deck</button></details>`;
+
   $('app').innerHTML = h;
+}
+/* ---------- ⋯ Deck menu (header button on every screen inside a deck) ---------- */
+const DECK_VIEWS = ['deck', 'create', 'edit', 'study', 'quiz', 'practice', 'timeline', 'print', 'progress'];
+let menuOpen = false, menuMsg = '';
+function openDeckMenu() { if (!deck()) return; menuOpen = true; menuMsg = ''; $('sheet').hidden = false; renderSheet(); }
+function closeDeckMenu() { menuOpen = false; $('sheet').hidden = true; }
+function renderSheet() {
+  const d = deck(); if (!d) return closeDeckMenu();
+  const subs = [...new Set(DB.decks.map(x => x.subject))], n = d.cards.length;
+  $('sheetBody').innerHTML = `<div class="sechead"><b style="font-size:1.1em">⋯ ${esc(d.name)}</b><button class="icon" aria-label="Close" onclick="closeDeckMenu()">✕</button></div>
+    <p style="margin:12px 0 0"><b>✏️ Name and class</b></p>
+    <label for="rnName">Deck name</label>
+    <input id="rnName" value="${esc(d.name)}" autocomplete="off" onkeydown="if(event.key==='Enter')renameDeck()">
+    <label for="rnSub">Class</label>
+    <input id="rnSub" list="rnSubs" value="${esc(d.subject)}" autocomplete="off" onkeydown="if(event.key==='Enter')renameDeck()">
+    <datalist id="rnSubs">${subs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+    <button class="primary mt" onclick="renameDeck()">Save name</button>
+    ${menuMsg ? `<div class="msg good">${esc(menuMsg)}</div>` : ''}
+    <hr><p style="margin:0 0 4px"><b>🔤 Syllable help</b></p>
+    <div class="seg2">${[['auto', 'Auto'], ['always', 'Always'], ['off', 'Off']].map(([k, l]) => `<button class="${sylMode() === k ? 'on' : ''}" onclick="setSylMode('${k}')">${l}</button>`).join('')}</div>
+    <p class="muted" style="margin:0">${{ auto: 'Long words (3+ syllables) are broken into syllables. Short words and names like “Battle of” are read whole.', always: 'Every word is broken into syllables.', off: 'No syllable breakdown. 🐢 reads the word slowly instead.' }[sylMode()]}</p>
+    <hr><p style="margin:0"><b>🎨 Card style</b> <span class="muted">${esc(themeOf(d).name)}</span></p>${swatchesHTML(themeOf(d).id, 'setTheme')}
+    <hr><div class="optrow" style="margin-top:0">
+      <button ${n ? '' : 'disabled'} onclick="closeDeckMenu();go('print',{deckId:'${d.id}',layout:'fold',starredOnly:false,saveInk:false})">🖨 Print &amp; cut</button>
+      ${showBackups() ? `<button onclick="exportDeck()">💾 Save backup file</button>` : ''}</div>
+    <hr><button class="danger" onclick="deleteDeck()">🗑 Delete this deck</button>`;
 }
 function renameDeck() {
   const d = deck(), name = $('rnName').value.trim(), sub = $('rnSub').value.trim() || 'Other';
   if (!name) { $('rnName').focus(); return; }
-  d.name = name; d.subject = sub; state.renaming = false; save(d);
-  if (isTeacher() && sharesOf(d).length) state.shareMsg = 'Renamed. Tap 🔄 Update so students who get the deck from now on see the new name.';
+  d.name = name; d.subject = sub; save(d);
+  menuMsg = '✓ Saved.' + (isTeacher() && sharesOf(d).length ? ' Tap 🔄 Update in the Share box so students who get the deck from now on see the new name.' : '');
   render();
 }
 function setSylMode(m) { const d = deck(); d.sylMode = m; save(d); render(); }
@@ -961,6 +981,7 @@ function speakCard(id, side) { const c = card(id); if (c) speak(side === 'term' 
 function toggleStar(id) { const c = card(id); if (!c) return; c.star = !c.star; save(deck()); render(); }
 function deleteDeck() {
   const d = deck(); if (!d || !confirm(`Delete “${d.name}” and all its cards?`)) return;
+  closeDeckMenu();
   d.cards.forEach(c => { dropImage(c.imgId); dropImage(c.hand); });
   DB.decks = DB.decks.filter(x => x.id !== d.id); save(); go('home');
 }
@@ -2111,6 +2132,7 @@ $('importFile').addEventListener('change', e => {
 
 /* ---------- Keyboard shortcuts (MacBooks / iPad keyboards) ---------- */
 document.addEventListener('keydown', e => {
+  if (menuOpen) { if (e.key === 'Escape') closeDeckMenu(); return; }
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
   if (typing) return;
   if (view === 'study') {
