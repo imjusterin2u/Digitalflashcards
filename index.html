@@ -120,6 +120,9 @@ details.opts > summary::after{content:' ▸';color:#888}
 details.opts[open] > summary::after{content:' ▾'}
 .optrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
 .hbar{height:10px;border-radius:5px;background:linear-gradient(90deg,#f0a35b,#e2626b);margin-top:4px}
+.pickrow{cursor:pointer}.pickrow input{width:26px;height:26px;flex:none}
+.improw{display:flex;gap:8px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--steel)}
+.improw>input{width:26px;height:26px;margin-top:12px;flex:none}.improw textarea{min-height:60px;margin-top:6px}.improw.off .grow{opacity:.45}
 .prow{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--steel)}
 .prow:last-child{border-bottom:none}
 .prow .grow{min-width:0}
@@ -815,7 +818,7 @@ let view = 'home', state = {};
 function go(v, s = {}) { stopListening(); hush(); if (v !== 'create') releaseMic(); else if (recorder) { try { recorder.stop(); } catch (_) {} } view = v; state = s; render(); window.scrollTo(0, 0); }
 function goBack() {
   if (view === 'create' && state.step > 1 && state.step < 5 && !confirm('Leave without saving this card?')) return;
-  if (['create', 'study', 'quiz', 'edit', 'print', 'timeline', 'practice', 'progress'].includes(view) && !(view === 'progress' && !state.deckId)) go('deck', { deckId: state.deckId }); else go('home');
+  if (['create', 'study', 'quiz', 'edit', 'print', 'timeline', 'practice', 'progress', 'copyDeck', 'import'].includes(view) && !(view === 'progress' && !state.deckId)) go('deck', { deckId: state.deckId }); else go('home');
 }
 const deck = () => DB.decks.find(d => d.id === state.deckId);
 const card = id => (deck() || { cards: [] }).cards.find(c => c.id === id);
@@ -825,7 +828,7 @@ function render() {
   const inDeck = DECK_VIEWS.includes(view) && !!deck();
   $('deckMenuBtn').hidden = !inDeck;
   if (!inDeck && menuOpen) closeDeckMenu();
-  ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings, print: vPrint, timeline: vTimeline, getDeck: vGetDeck, practice: vPractice, progress: vProgress, library: vLibrary })[view]();
+  ({ home: vHome, newDeck: vNewDeck, deck: vDeck, create: vCreate, edit: vEdit, study: vStudy, quiz: vQuiz, settings: vSettings, print: vPrint, timeline: vTimeline, getDeck: vGetDeck, practice: vPractice, progress: vProgress, library: vLibrary, copyDeck: vCopyDeck, import: vImport })[view]();
   hydrateImages();
   if (menuOpen) renderSheet();
 }
@@ -887,7 +890,8 @@ function vDeck() {
   $('title').textContent = d.name;
   const st = d.cards.filter(c => c.star).length, dated = d.cards.filter(c => yearVal(c.when) !== null).length;
   const n = d.cards.length, SHOW = 5, showAll = state.showAll || n <= SHOW + 1;
-  let h = `<div class="panel deckhead"><div class="grow"><div style="font-size:1.25em;font-weight:700">${esc(d.name)}</div>
+  let h = state.doneMsg ? `<div class="msg good">${esc(state.doneMsg)}</div>` : '';
+  h += `<div class="panel deckhead"><div class="grow"><div style="font-size:1.25em;font-weight:700">${esc(d.name)}</div>
       <div class="muted"><span class="pill">${esc(d.subject)}</span>${n} card${n === 1 ? '' : 's'}${st ? ` · ⭐ ${st}` : ''}${d.fromCode && !isTeacher() ? ' · from your teacher' : ''}${d.fromTeacher ? ' · copied from ' + esc(d.fromTeacher) : ''}</div></div></div>`;
   h += `<div class="panel"><b>📚 Study tools</b>
       ${n ? '' : '<p class="muted" style="margin:6px 0 0">Add a card below to start studying.</p>'}
@@ -901,6 +905,7 @@ function vDeck() {
       </div></div>`;
   h += `<div class="panel"><div class="sechead"><b>🃏 Cards (${n})</b>
       <button class="primary" onclick="go('create',{deckId:'${d.id}',step:1,term:''})">＋ Add a card</button></div>`;
+  if (isTeacher()) h += `<button class="mt" onclick="go('import',{deckId:'${d.id}'})">📄 Add many cards from a PDF or list</button>`;
   if (!n) h += `<p class="muted">No cards yet. Tap <b>＋ Add a card</b> to make your first one.</p>`;
   (showAll ? d.cards : d.cards.slice(0, SHOW)).forEach(c => {
     h += `<div class="cardrow">
@@ -944,7 +949,7 @@ function vDeck() {
   $('app').innerHTML = h;
 }
 /* ---------- ⋯ Deck menu (header button on every screen inside a deck) ---------- */
-const DECK_VIEWS = ['deck', 'create', 'edit', 'study', 'quiz', 'practice', 'timeline', 'print', 'progress'];
+const DECK_VIEWS = ['deck', 'create', 'edit', 'study', 'quiz', 'practice', 'timeline', 'print', 'progress', 'copyDeck', 'import'];
 let menuOpen = false, menuMsg = '';
 function openDeckMenu() { if (!deck()) return; menuOpen = true; menuMsg = ''; $('sheet').hidden = false; renderSheet(); }
 function closeDeckMenu() { menuOpen = false; $('sheet').hidden = true; }
@@ -967,6 +972,9 @@ function renderSheet() {
     <hr><div class="optrow" style="margin-top:0">
       <button ${n ? '' : 'disabled'} onclick="closeDeckMenu();go('print',{deckId:'${d.id}',layout:'fold',starredOnly:false,saveInk:false})">🖨 Print &amp; cut</button>
       ${showBackups() ? `<button onclick="exportDeck()">💾 Save backup file</button>` : ''}</div>
+    <hr><p style="margin:0 0 4px"><b>📑 Duplicate</b></p>
+    <p class="muted" style="margin:0 0 8px">Make a new deck from some or all of these cards, like splitting Cells into Animal Cells and Plant Cells.</p>
+    <button ${n ? '' : 'disabled'} onclick="closeDeckMenu();go('copyDeck',{deckId:'${d.id}'})">📑 Duplicate deck…</button>
     <hr><button class="danger" onclick="deleteDeck()">🗑 Delete this deck</button>`;
 }
 function renameDeck() {
@@ -1047,7 +1055,8 @@ function vCreate() {
       <div id="spellMsg"></div>
       <div class="row mt"><button onclick="speak($('term').value.trim())">🔊 Read it to me</button></div>
       ${s.err ? `<div class="msg try">${esc(s.err)}</div>` : ''}
-      <button class="primary big mt" onclick="toStep2()">Next →</button></div>`;
+      <button class="primary big mt" onclick="toStep2()">Next →</button>
+      ${isTeacher() ? `<p class="center muted">Have a vocab list? <button class="linkbtn" onclick="go('import',{deckId:'${d.id}'})">📄 Add many cards from a PDF or list</button></p>` : ''}</div>`;
     $('app').innerHTML = h; $('term').focus(); if (s.term) spellCheckInput('term', 'spellMsg'); loadWords(); return;
   }
   if (s.step === 2) {
@@ -1400,6 +1409,7 @@ function vEdit() {
     ${picUI()}
     ${moreUI(state.ex === undefined ? c.ex : state.ex, state.when === undefined ? c.when : state.when, !!(c.ex || c.when))}
     <button class="primary big mt" onclick="saveEdit()">Save changes</button>
+    ${moveUI(c)}
     <button class="big mt danger" onclick="deleteCard()">🗑 Delete card</button></div>`;
   if (state.defMode === 'write') initPad();
 }
@@ -1431,6 +1441,185 @@ function deleteCard() {
   if (!confirm('Delete this card?')) return;
   const d = deck(), gone = card(state.cardId); if (gone) { dropImage(gone.imgId); dropImage(gone.hand); }
   d.cards = d.cards.filter(c => c.id !== state.cardId); save(d); go('deck', { deckId: d.id });
+}
+
+/* ---------- Copy & move cards ----------
+   Moving keeps the card (and its pictures) as is. Copying gives the copy its own pictures,
+   so deleting one card never removes the other's picture. */
+async function copyCardData(c) {
+  const n = { id: uid(), term: c.term, def: c.def || '', star: !!c.star, created: Date.now() };
+  ['syl', 'say', 'ex', 'when'].forEach(k => { if (c[k]) n[k] = c[k]; });
+  for (const [k, up] of [['imgId', 'imgUp'], ['hand', 'handUp']]) {
+    if (!c[k]) continue;
+    const data = await getImage(c[k]);
+    if (data) { n[k] = uid(); putImage(n[k], data).then(ok => { if (ok) { n[up] = true; save(DB.decks.find(d => d.cards.includes(n))); } }); }
+  }
+  return n;
+}
+function otherDeckOptions(curId) {
+  return DB.decks.filter(d => d.id !== curId).map(d => `<option value="${d.id}">${esc(d.name)} (${esc(d.subject)})</option>`).join('')
+    + `<option value="__new">＋ A new deck…</option>`;
+}
+function targetDeck(sel, from) {
+  if (sel !== '__new') return DB.decks.find(d => d.id === sel);
+  const name = (prompt('Name for the new deck:') || '').trim(); if (!name) return null;
+  const nd = { id: uid(), name, subject: from.subject, cards: [], theme: from.theme, sylMode: from.sylMode || 'auto' };
+  DB.decks.push(nd); return nd;
+}
+async function moveCopyCard(move) {
+  const from = deck(), c = card(state.cardId), to = c && targetDeck($('mvTo').value, from);
+  if (!to) return;
+  if (move) { from.cards = from.cards.filter(x => x.id !== c.id); to.cards.push(c); delete c.misses; save(from); save(to); }
+  else { to.cards.push(await copyCardData(c)); save(to); }
+  go('deck', { deckId: from.id, doneMsg: `✓ ${move ? 'Moved' : 'Copied'} “${c.term}” to ${to.name}.` });
+}
+function moveUI(c) {
+  return `<details class="more mt"><summary>📦 Move or copy to another deck</summary>
+    <label for="mvTo">Deck</label><select id="mvTo">${otherDeckOptions(state.deckId)}</select>
+    <div class="optrow"><button onclick="moveCopyCard(true)">➡️ Move it there</button><button onclick="moveCopyCard(false)">📄 Copy it there</button></div>
+    <p class="muted" style="margin:6px 0 0">Move takes it out of this deck. Copy keeps it in both. Save any changes first.</p></details>`;
+}
+
+/* ---------- Duplicate a deck, keeping only the cards you pick ---------- */
+function vCopyDeck() {
+  const d = deck(); if (!d) return go('home');
+  $('title').textContent = 'Duplicate deck';
+  const pick = state.pick || (state.pick = new Set(d.cards.map(c => c.id)));
+  const subs = [...new Set(DB.decks.map(x => x.subject))];
+  let h = `<div class="panel"><p class="muted" style="margin-top:0">Makes a new deck with the cards you check. “${esc(d.name)}” stays the same.</p>
+    <label for="cpName">New deck name</label><input id="cpName" value="${esc(state.cpName ?? d.name + ' (copy)')}" autocomplete="off" oninput="state.cpName=this.value">
+    <label for="cpSub">Class</label><input id="cpSub" list="cpSubs" value="${esc(state.cpSub ?? d.subject)}" autocomplete="off" oninput="state.cpSub=this.value">
+    <datalist id="cpSubs">${subs.map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
+    <div class="panel"><div class="sechead"><b>Cards to include (${pick.size} of ${d.cards.length})</b></div>
+    <div class="optrow" style="margin-top:0"><button onclick="pickAll(true)">Check all</button><button onclick="pickAll(false)">Uncheck all</button></div>`;
+  d.cards.forEach(c => {
+    h += `<label class="cardrow pickrow"><input type="checkbox" ${pick.has(c.id) ? 'checked' : ''} onchange="pickCard('${c.id}',this.checked)">
+      <div class="t"><b>${esc(c.term)}${c.imgId ? ' 🖼️' : ''}</b><small>${c.hand ? '✍️ ' : ''}${esc(c.def || (c.hand ? 'Handwritten' : ''))}</small></div></label>`;
+  });
+  h += `</div><button class="primary big" ${pick.size ? '' : 'disabled'} onclick="makeCopyDeck()">Make the new deck (${pick.size} card${pick.size === 1 ? '' : 's'})</button>`;
+  $('app').innerHTML = h;
+}
+function pickAll(on) { const d = deck(); state.pick = new Set(on ? d.cards.map(c => c.id) : []); render(); }
+function pickCard(id, on) { on ? state.pick.add(id) : state.pick.delete(id); const y = window.scrollY; render(); window.scrollTo(0, y); }
+async function makeCopyDeck() {
+  const d = deck(), name = $('cpName').value.trim(), sub = $('cpSub').value.trim() || 'Other';
+  if (!name) { $('cpName').focus(); return; }
+  const nd = { id: uid(), name, subject: sub, theme: d.theme, sylMode: d.sylMode || 'auto', cards: [] };
+  for (const c of d.cards) if (state.pick.has(c.id)) nd.cards.push(await copyCardData(c));
+  DB.decks.push(nd); save(nd);
+  go('deck', { deckId: nd.id, doneMsg: `✓ Made “${name}” with ${nd.cards.length} card${nd.cards.length === 1 ? '' : 's'}.` });
+}
+
+/* ---------- Teachers: add many cards from a PDF or a pasted list ----------
+   Typed PDFs only (pdf.js reads the text). Lines are split into word + definition, then the teacher
+   checks every row before anything is added. */
+const IMPORT_SEP = /\t+|\s{3,}|\s+[–—-]\s+|\s*:\s+|\s*=\s*/;
+function parseList(text) {
+  const out = []; let cur = null;
+  const lines = String(text).replace(/\r/g, '').split('\n')
+    .map(l => l.replace(/^(\s*)(?:\d{1,3}[.)]|[•●▪◦*·-]|[a-z][.)])\s+/i, '$1').replace(/[ \u00a0]+$/, ''))
+    .filter(l => l.trim() && !/^[_\s.]+$/.test(l) && !/^\s*(name|date|period|class|hour|teacher)\s*:/i.test(l));
+  const isHeading = l => /\b(vocab(ulary)?|glossary|key terms|word list|terms|definitions)\b/i.test(l) && !IMPORT_SEP.test(l.trim());
+  const short = l => l.split(/\s+/).length <= 5 && !/[.;,]$/.test(l);
+  // a line that carries on the definition above: indented (PDF), or the definition so far stops mid-sentence
+  const carriesOn = (raw, l) => cur && cur.def && (/^\t/.test(raw) || /[,;]$|\b(and|or|of|the|a|an|to|in|that|which|with|for|by)$/i.test(cur.def) || /^(and|or|but|which|that|of|to|in|with|for|by|from)\b/.test(l));
+  for (const raw of lines) {
+    const l = raw.trim(), m = l.match(IMPORT_SEP);
+    if (!cur && isHeading(l)) continue;
+    if (carriesOn(raw, l) && !(m && m.index > 0 && !/^\t/.test(raw))) { cur.def += ' ' + l; continue; }
+    if (m && m.index > 0) {
+      const term = l.slice(0, m.index).trim(), def = l.slice(m.index + m[0].length).trim();
+      if (term.split(/\s+/).length <= 6) { cur = { term, def }; out.push(cur); continue; }
+    }
+    if (cur && !cur.def) cur.def = l;
+    else if (short(l) && !isHeading(l)) { cur = { term: l, def: '' }; out.push(cur); }
+    else if (cur) cur.def += ' ' + l;
+  }
+  return out.map(r => ({ term: r.term.replace(/[:\-–—=]+$/, '').trim(), def: r.def.replace(/\s+/g, ' ').trim(), on: true })).filter(r => r.term);
+}
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  return new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = 'pdfjs/pdf.min.js';
+    s.onload = () => { pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdfjs/pdf.worker.min.js'; res(pdfjsLib); };
+    s.onerror = () => rej(new Error('pdfjs')); document.head.appendChild(s);
+  });
+}
+async function pdfText(file) {
+  const lib = await loadPdfJs(), pdf = await lib.getDocument({ data: await file.arrayBuffer() }).promise;
+  let text = '';
+  for (let p = 1; p <= Math.min(pdf.numPages, 40); p++) {
+    const items = (await (await pdf.getPage(p)).getTextContent()).items.filter(i => i.str && i.str.trim());
+    const rows = [];   // group pieces into lines by height on the page, then left to right
+    items.forEach(i => { const y = i.transform[5], x = i.transform[4], h = Math.abs(i.transform[3]) || 10;
+      let r = rows.find(r => Math.abs(r.y - y) < h * 0.5); if (!r) rows.push(r = { y, h, parts: [] }); r.parts.push({ x, w: i.width || 0, s: i.str }); });
+    const left = Math.min(...rows.map(r => Math.min(...r.parts.map(pt => pt.x))));
+    rows.sort((a, b) => b.y - a.y).forEach(r => {
+      r.parts.sort((a, b) => a.x - b.x);
+      let line = r.parts[0].x - left > r.h * 3 ? '\t' : '', end = null;
+      r.parts.forEach(pt => { const gap = end === null ? 0 : pt.x - end;
+        line += end === null ? pt.s : gap > r.h * 1.5 ? '\t' + pt.s.trimStart() : (gap > r.h * 0.15 && !/\s$/.test(line) && !/^\s/.test(pt.s) ? ' ' : '') + pt.s;
+        end = pt.x + pt.w; });
+      text += line + '\n';
+    });
+    text += '\n';
+  }
+  return text;
+}
+async function importPdf(input) {
+  const f = input.files && input.files[0]; input.value = ''; if (!f) return;
+  state.impMsg = '⏳ Reading the PDF…'; state.impBusy = true; render();
+  try {
+    const t = await pdfText(f);
+    if (t.replace(/\s/g, '').length < 15) { state.impMsg = 'I couldn’t find any typed words in that PDF. It may be a scan or a picture of a page. Try copying the words from the original document and pasting them below.'; state.rows = null; }
+    else { state.paste = t.trim(); state.rows = parseList(t); state.impMsg = state.rows.length ? '' : 'I couldn’t find word and definition pairs. Check the text below and try again.'; }
+  } catch (e) { console.warn(e); state.impMsg = 'That PDF couldn’t be opened.' + techCode(e); }
+  state.impBusy = false; render();
+}
+function readPaste() { state.paste = $('impText').value; state.rows = parseList(state.paste); state.impMsg = state.rows.length ? '' : 'I couldn’t find any words. Put one word per line with its definition after a dash, colon or tab.'; render(); }
+function vImport() {
+  const d = deck(); if (!d || !isTeacher()) return go('deck', { deckId: state.deckId });
+  $('title').textContent = 'Add many cards';
+  let h = `<div class="panel"><p style="margin-top:0"><b>📄 From a PDF</b></p>
+    <p class="muted" style="margin:0 0 10px">Works with typed vocab lists, study guides and glossaries. Scanned pages and photos won't work.</p>
+    <input type="file" id="pdfIn" accept="application/pdf,.pdf" hidden onchange="importPdf(this)">
+    <button ${state.impBusy ? 'disabled' : ''} onclick="$('pdfIn').click()">📄 Choose a PDF</button>
+    <hr><p style="margin:0"><b>📋 Or paste a list</b></p>
+    <p class="muted" style="margin:4px 0 0">One card per line: <i>word – definition</i>, <i>word: definition</i>, or word and definition with a tab between them (Google Docs tables, Sheets and Quizlet exports work).</p>
+    <textarea id="impText" style="min-height:140px" placeholder="nucleus – controls the cell&#10;ribosome: makes proteins">${esc(state.paste || '')}</textarea>
+    <button class="primary mt" onclick="readPaste()">Find the cards</button>
+    ${state.impMsg ? `<div class="msg ${state.impBusy ? 'info' : 'try'}">${esc(state.impMsg)}</div>` : ''}</div>`;
+  const rows = state.rows;
+  if (rows && rows.length) {
+    const on = rows.filter(r => r.on && r.term && r.def).length;
+    h += `<div class="panel"><div class="sechead"><b>Check the cards (${on} of ${rows.length})</b></div>
+      <p class="muted" style="margin:0">Fix anything that's wrong. Uncheck rows that aren't cards. If a definition got split, tap ⤴ to join it onto the row above.</p>
+      <div class="optrow"><button onclick="swapRows()">⇄ Swap words and definitions</button></div>`;
+    rows.forEach((r, i) => {
+      h += `<div class="improw${r.on ? '' : ' off'}"><input type="checkbox" aria-label="Include" ${r.on ? 'checked' : ''} onchange="state.rows[${i}].on=this.checked;rerenderKeep()">
+        <div class="grow"><input value="${esc(r.term)}" aria-label="Word" oninput="state.rows[${i}].term=this.value">
+        <textarea aria-label="Definition" oninput="state.rows[${i}].def=this.value">${esc(r.def)}</textarea>
+        ${r.term && !r.def ? '<small class="muted">Needs a definition</small>' : ''}</div>
+        ${i ? `<button class="icon" aria-label="Join with the row above" title="Join with the row above" onclick="joinRow(${i})">⤴</button>` : ''}</div>`;
+    });
+    h += `</div><button class="primary big" ${on ? '' : 'disabled'} onclick="addImported()">＋ Add ${on} card${on === 1 ? '' : 's'} to “${esc(d.name)}”</button>`;
+  }
+  $('app').innerHTML = h;
+}
+function rerenderKeep() { const y = window.scrollY; render(); window.scrollTo(0, y); }
+function swapRows() { state.rows.forEach(r => { [r.term, r.def] = [r.def, r.term]; }); rerenderKeep(); }
+function joinRow(i) { const a = state.rows[i - 1], b = state.rows[i]; a.def = [a.def, b.term, b.def].filter(Boolean).join(' '); state.rows.splice(i, 1); rerenderKeep(); }
+function addImported() {
+  const d = deck(), have = new Set(d.cards.map(c => c.term.toLowerCase()));
+  let n = 0, dup = 0;
+  state.rows.filter(r => r.on && r.term.trim() && r.def.trim()).forEach(r => {
+    const term = r.term.trim();
+    if (have.has(term.toLowerCase())) { dup++; return; }
+    have.add(term.toLowerCase());
+    d.cards.push({ id: uid(), term, def: r.def.trim().replace(/\s+/g, ' '), star: false, created: Date.now() }); n++;
+  });
+  save(d);
+  go('deck', { deckId: d.id, doneMsg: `✓ Added ${n} card${n === 1 ? '' : 's'}.${dup ? ` Skipped ${dup} already in the deck.` : ''}` });
 }
 
 /* ---------- Handwriting pad ----------
