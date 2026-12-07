@@ -133,6 +133,10 @@ details.opts[open] > summary::after{content:' ▾'}
 .sheet{background:#fff;border-radius:18px;max-width:640px;width:100%;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,.25)}
 .sheet hr{margin:16px 0}
 #deckMenuBtn{white-space:nowrap}
+.helplist{display:grid;gap:8px;margin-top:10px}
+.helpitem{display:flex;gap:10px;align-items:center;text-align:left;width:100%;min-height:48px;font-weight:600}
+.helpitem span{width:1.6em;text-align:center;flex:none}
+.helpsteps{padding-left:1.4em;margin:14px 0;line-height:1.5;font-size:1.08em}.helpsteps li{margin-bottom:10px}
 .linkbtn{border:none;background:none;min-height:0;padding:0 4px;color:var(--emerald);text-decoration:underline;font-size:inherit}
 .cimg{display:block;max-width:100%;max-height:260px;margin:12px auto 0;border-radius:10px;object-fit:contain;background:#fff}
 .flip .cimg{max-height:200px}
@@ -175,6 +179,7 @@ details.opts[open] > summary::after{content:' ▾'}
   <h1 id="title">Say It! Flashcards</h1>
   <span id="sync" style="font-size:.7em;white-space:nowrap" aria-live="polite"></span>
   <button id="deckMenuBtn" onclick="openDeckMenu()" hidden aria-label="Deck options">⋯ Deck</button>
+  <button class="icon" onclick="openHelp()" aria-label="Help">❓</button>
   <button class="icon" onclick="go('settings')" aria-label="Settings">⚙️</button>
 </header>
 <div id="frameNote" hidden style="background:#fff6e0;color:#6b4200;padding:12px 16px;text-align:center;font-weight:600">
@@ -183,6 +188,7 @@ details.opts[open] > summary::after{content:' ▾'}
      style="display:inline-block;margin:6px 0 0 8px;background:#046A38;color:#fff;padding:10px 16px;border-radius:12px;text-decoration:none">Open full version ↗</a>
 </div>
 <main id="app"></main>
+<div id="helpBg" class="sheet-bg" hidden onclick="if(event.target===this)closeHelp()"><div class="sheet" role="dialog" aria-label="Help"><div id="helpBody"></div></div></div>
 <div id="sheet" class="sheet-bg" hidden onclick="if(event.target===this)closeDeckMenu()"><div class="sheet" role="dialog" aria-label="Deck options"><div id="sheetBody"></div></div></div>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 
@@ -815,7 +821,7 @@ if (inFrame) srBroken = true; // pages inside the Google Arcade can't use the mi
 
 /* ---------- Router ---------- */
 let view = 'home', state = {};
-function go(v, s = {}) { stopListening(); hush(); if (v !== 'create') releaseMic(); else if (recorder) { try { recorder.stop(); } catch (_) {} } view = v; state = s; render(); window.scrollTo(0, 0); }
+function go(v, s = {}) { if (helpOpen) closeHelp(); stopListening(); hush(); if (v !== 'create') releaseMic(); else if (recorder) { try { recorder.stop(); } catch (_) {} } view = v; state = s; render(); window.scrollTo(0, 0); }
 function goBack() {
   if (view === 'create' && state.step > 1 && state.step < 5 && !confirm('Leave without saving this card?')) return;
   if (['create', 'study', 'quiz', 'edit', 'print', 'timeline', 'practice', 'progress', 'copyDeck', 'import'].includes(view) && !(view === 'progress' && !state.deckId)) go('deck', { deckId: state.deckId }); else go('home');
@@ -948,6 +954,48 @@ function vDeck() {
 
   $('app').innerHTML = h;
 }
+
+/* ---------- ❓ Help (header button). Short steps, read aloud, opens to the topic for the current screen ---------- */
+const HELP = [
+  { id: 'deck', icon: '🗂️', t: 'Make a deck', s: ['On the home screen, tap ＋ New deck.', 'Type your class, like Biology, and a name, like Cells.', 'Pick a card style, then tap Make deck.', 'Make one deck for each unit or chapter.'] },
+  { id: 'card', icon: '🃏', t: 'Make a card', s: ['Open your deck and tap ＋ Add a card.', 'Type the word. If it looks misspelled, tap the suggestion.', 'Tap 🔊 to hear it, and 🐢 to hear it in parts.', 'Say the word. You get 3 tries.', 'Write the meaning: type it, tap 🎤 Talk to type, or tap ✍️ to write by hand.'] },
+  { id: 'say', icon: '🎤', t: 'Say it isn’t hearing me', s: ['Tap the 🎤, say the whole word, then tap the 🎤 again.', 'Talk at a normal volume, close to the iPad or computer.', 'Listen with 🔊 or 🐢 first, then try again.', 'On an iPad, tap 🎙️ Record & compare. Record yourself, then play it next to the computer.', 'Still stuck after 3 tries? Tap Move on. That’s OK!'] },
+  { id: 'pic', icon: '🖼️', t: 'Add a picture or write by hand', s: ['Pictures are optional. Use them if they help you remember.', 'Take a screenshot of your class slides or notes.', 'On a Mac, press Cmd + Ctrl + Shift + 4, then tap 📋 Paste picture.', 'On an iPad, save the screenshot to Photos, then tap 🖼️ Choose picture.', 'To write the meaning by hand, tap ✍️ Write it by hand and use your Crayon or finger.'] },
+  { id: 'study', icon: '📚', t: 'Study tools', s: ['🃏 Study: flip each card and hear it read aloud.', '🗣️ Say it practice: listen, then say each word.', '🎧 Hear word → pick meaning, and 🔁 Hear meaning → pick word: little quizzes.', '📅 Timeline: put cards in order by date (needs years on 3+ cards).', 'Tap ☆ on a tricky card to star it. Then use ⭐ Practice starred.'] },
+  { id: 'get', icon: '🔗', t: 'Get a deck from my teacher', s: ['On the home screen, tap 🔗 Get a deck from my teacher.', 'Type the code your teacher gives you.', 'The deck is now yours. You can add cards, star cards and study it.'] },
+  { id: 'menu', icon: '⋯', t: 'Rename, print or change a deck', s: ['Open the deck and tap ⋯ Deck at the top.', 'Change the name or class, then tap Save name.', 'Pick a card style, or turn syllable help on or off.', '🖨 Print & cut prints your cards to cut out.', '📑 Duplicate deck makes a new deck from the cards you pick.'] },
+  { id: 'move', icon: '📦', t: 'Move or copy a card', s: ['Tap ✏️ on the card.', 'At the bottom, tap 📦 Move or copy to another deck.', 'Pick the deck. Move takes it out of this deck. Copy keeps it in both.'] },
+  { id: 'syl', icon: '🔤', t: 'Fix syllables or how a word sounds', s: ['Tap ✏️ on the card.', 'Syllables: put dashes between the parts, like nu-cle-us.', 'How each part sounds: spell a part the way it should sound, like my-toe-kon-dree-uh.', 'Tap 🐢 to check it, then Save changes. Your fix is remembered for that word.'] },
+  { id: 'share', teacher: true, icon: '👩‍🏫', t: 'Share a deck with a class', s: ['Open the deck. In 🔗 Share, type the class, like Period 2, and tap Get a share code.', 'Students tap Get a deck from my teacher and type the code.', 'Make one code per class period to see each class separately.', 'After you change the deck, tap 🔄 Update. Students who already copied it keep their own copy.'] },
+  { id: 'progress', teacher: true, icon: '📊', t: 'See how students are doing', s: ['Open the shared deck and tap 📊 How are my students doing?', 'Pick a class tab.', 'You’ll see which words students starred and which they missed.', 'Voice recordings are never saved.'] },
+  { id: 'import', teacher: true, icon: '📄', t: 'Add many cards from a PDF or list', s: ['Open the deck and tap 📄 Add many cards from a PDF or list.', 'Choose a typed PDF, or paste a list (word – definition, one per line).', 'Check every row: fix it, uncheck it, or tap ⤴ to join a split definition.', 'Tap ＋ Add cards. Scanned pages and photos won’t work.'] },
+  { id: 'library', teacher: true, icon: '📚', t: 'Teacher library', s: ['To share with teachers: open the deck, then tap 📚 Add to Teacher library in the Share box.', 'To use another teacher’s deck: on the home screen, tap 📚 Teacher library, find it, and tap Copy.', 'Your copy is yours to change. It doesn’t change theirs.'] },
+  { id: 'split', teacher: true, icon: '📑', t: 'Split a deck in two', s: ['Open the deck and tap ⋯ Deck → 📑 Duplicate deck.', 'Name the new deck, like Animal Cells.', 'Uncheck the cards that don’t belong, then tap Make the new deck.', 'Do it again for the other half, like Plant Cells.'] },
+];
+const HELP_FOR = { home: 'deck', newDeck: 'deck', create: 'card', edit: 'syl', study: 'study', quiz: 'study', timeline: 'study', getDeck: 'get', print: 'menu', copyDeck: 'split', import: 'import', progress: 'progress', library: 'library', deck: 'study' };
+let helpOpen = false, helpTopic = null;
+function openHelp() {
+  closeDeckMenu();
+  const ctx = (view === 'create' || view === 'practice') && state.step === 3 || view === 'practice' ? 'say' : HELP_FOR[view];
+  const t = HELP.find(h => h.id === ctx);
+  helpTopic = t && (!t.teacher || isTeacher()) ? ctx : null;
+  helpOpen = true; $('helpBg').hidden = false; renderHelp();
+}
+function closeHelp() { helpOpen = false; hush(); $('helpBg').hidden = true; }
+function helpGo(id) { hush(); helpTopic = id; renderHelp(); $('helpBg').querySelector('.sheet').scrollTop = 0; }
+const noEmoji = t => t.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}⋯⤴→]/gu, ' ').replace(/\s+/g, ' ').trim();
+function readHelp() { const h = HELP.find(x => x.id === helpTopic); if (h) speak(noEmoji(h.t + '. ' + h.s.join(' '))); }
+function renderHelp() {
+  const h = HELP.find(x => x.id === helpTopic), list = HELP.filter(x => !x.teacher || isTeacher());
+  const item = x => `<button class="helpitem" onclick="helpGo('${x.id}')"><span>${x.icon}</span>${esc(x.t)}</button>`;
+  $('helpBody').innerHTML = `<div class="sechead"><b style="font-size:1.1em">❓ ${h ? esc(h.t) : 'Help'}</b><button class="icon" aria-label="Close help" onclick="closeHelp()">✕</button></div>`
+    + (h ? `<button class="mt" onclick="readHelp()">🔊 Read it to me</button>
+      <ol class="helpsteps">${h.s.map(x => `<li>${esc(x)}</li>`).join('')}</ol>
+      <button onclick="helpGo(null)">← All help topics</button>`
+    : `<div class="helplist">${list.filter(x => !x.teacher).map(item).join('')}</div>`
+      + (isTeacher() ? `<p style="margin:14px 0 6px"><b>For teachers</b></p><div class="helplist">${list.filter(x => x.teacher).map(item).join('')}</div>` : ''));
+}
+
 /* ---------- ⋯ Deck menu (header button on every screen inside a deck) ---------- */
 const DECK_VIEWS = ['deck', 'create', 'edit', 'study', 'quiz', 'practice', 'timeline', 'print', 'progress', 'copyDeck', 'import'];
 let menuOpen = false, menuMsg = '';
@@ -2321,6 +2369,7 @@ $('importFile').addEventListener('change', e => {
 
 /* ---------- Keyboard shortcuts (MacBooks / iPad keyboards) ---------- */
 document.addEventListener('keydown', e => {
+  if (helpOpen) { if (e.key === 'Escape') closeHelp(); return; }
   if (menuOpen) { if (e.key === 'Escape') closeDeckMenu(); return; }
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
   if (typing) return;
