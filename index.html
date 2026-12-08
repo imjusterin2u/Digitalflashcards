@@ -120,6 +120,12 @@ details.opts > summary::after{content:' ▸';color:#888}
 details.opts[open] > summary::after{content:' ▾'}
 .optrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
 .hbar{height:10px;border-radius:5px;background:linear-gradient(90deg,#f0a35b,#e2626b);margin-top:4px}
+.matgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
+.matthumb{position:relative;border:1px solid var(--steel);border-radius:10px;overflow:hidden;background:#fff;padding:0;min-height:0}
+.matthumb .mimg{width:100%;display:block;aspect-ratio:4/3;object-fit:contain;background:#fff}
+.matthumb .icon{position:absolute;top:4px;right:4px;min-height:32px;min-width:32px;padding:0;background:#fff}
+.matthumb.pick:hover,.matthumb.pick:focus{outline:3px solid var(--forest)}
+.cropcv{margin:0 auto;max-width:100%;border:1px solid var(--steel);border-radius:10px;touch-action:none;cursor:crosshair;display:block}
 .pickrow{cursor:pointer}.pickrow input{width:26px;height:26px;flex:none}
 .improw{display:flex;gap:8px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--steel)}
 .improw>input{width:26px;height:26px;margin-top:12px;flex:none}.improw textarea{min-height:60px;margin-top:6px}.improw.off .grow{opacity:.45}
@@ -788,14 +794,19 @@ async function acceptImage(blob) {
 }
 const IS_MAC = /Mac/.test(navigator.platform) && !('ontouchend' in document);
 function picBoxHTML() {
+  const rule = picRule(deck());
   if (state.imgLoading) return '<p class="muted">Loading picture…</p>';
+  if (state.img && rule !== 'any') return `<img src="${state.img}" class="cimg" alt="Card picture">
+    <div class="row mt">${rule === 'class' ? `<button class="grow" onclick="state.img=null;state.imgChanged=true;showPicPreview()">🔄 Change</button>` : ''}
+    <button class="grow danger" onclick="state.img=null;state.imgChanged=true;showPicPreview()">✕ Remove</button></div>`;
+  if (rule === 'class') { setTimeout(initCrop, 0); return `<div class="msg info" style="margin-top:0">📚 Your teacher asked for pictures from your class materials only.</div>${classPickerHTML()}<div id="picMsg"></div>`; }
   if (state.img) return `<img src="${state.img}" class="cimg" alt="Card picture">
     <div class="row mt"><button class="grow" onclick="pickPicture()">🔄 Change</button>
     <button class="grow danger" onclick="state.img=null;state.imgChanged=true;showPicPreview()">✕ Remove</button></div>`;
   return `<div class="row"><button class="grow" onclick="pastePicture()">📋 Paste picture</button><button class="grow" onclick="pickPicture()">🖼️ Choose picture</button></div>
     <p class="muted" style="margin:8px 0 0">📸 Take a screenshot of your class slides or notes${IS_MAC ? ' (<b>Cmd + Ctrl + Shift + 4</b>), then tap Paste.' : ', save it to Photos, then tap Choose picture.'}</p><div id="picMsg"></div>`;
 }
-const picUI = () => `<label>Picture <span class="muted" style="font-weight:400">(optional)</span></label><div id="picBox">${picBoxHTML()}</div>`;
+const picUI = () => picRule(deck()) === 'off' && !state.img && !state.imgLoading ? '' : `<label>Picture <span class="muted" style="font-weight:400">(optional)</span></label><div id="picBox">${picBoxHTML()}</div>`;
 function showPicPreview() { const b = $('picBox'); if (b) b.innerHTML = picBoxHTML(); }
 function picMsg(h) { const m = $('picMsg'); if (m) m.innerHTML = `<div class="msg info">${h}</div>`; }
 function pickPicture() {
@@ -810,10 +821,130 @@ async function pastePicture() {
   } catch (_) { picMsg(IS_MAC ? 'Press <b>Cmd + V</b> to paste your picture.' : 'Tap <b>🖼️ Choose picture</b> to pick your screenshot from Photos.'); }
 }
 document.addEventListener('paste', e => {
-  if (!$('picBox')) return;
+  if (!$('picBox') || picRule(deck()) !== 'any') return;
   const it = [...((e.clipboardData && e.clipboardData.items) || [])].find(i => i.type.startsWith('image/'));
   if (it) { e.preventDefault(); acceptImage(it.getAsFile()); }
 });
+
+/* ---------- Student pictures rule (teachers set it per deck) ----------
+   any   = students paste or choose any picture (default)
+   class = students can only pick from the teacher's class materials (PDF pages or pictures), and crop them
+   off   = no pictures on this deck
+   The rule follows the share code live, so a change reaches students who already copied the deck. */
+const PIC_RULES = [['any', 'Any'], ['class', 'Class materials only'], ['off', 'Off']];
+const MAT = {};   // code -> { rule, pages:[dataURL] }
+function picRule(d) { return isTeacher() ? 'any' : (d && d.picRule) || 'any'; }
+async function refreshPicRule(d) {
+  const code = d && d.matCode; if (!code || !window.FB || !user || isTeacher()) return;
+  try {
+    const [rule, mats] = await Promise.all([FB.get('shared/' + code + '/picRule'), FB.get('shared/' + code + '/materials')]);
+    const pages = (Array.isArray(mats) ? mats : Object.values(mats || {})).filter(x => typeof x === 'string' && x.startsWith('data:image/'));
+    const r = ['any', 'class', 'off'].includes(rule) ? rule : 'any';
+    MAT[code] = { rule: r, pages };
+    if ((d.picRule || 'any') !== r) { d.picRule = r; save(d); if (['create', 'edit'].includes(view) && deck() === d) return render(); }
+    if ($('picBox')) showPicPreview();
+  } catch (e) { console.warn('picRule', e); }
+}
+async function classPages(d) {
+  if (d.matCode) { if (!MAT[d.matCode]) await refreshPicRule(d); if (!MAT[d.matCode]) MAT[d.matCode] = { rule: d.picRule || 'any', pages: [], failed: true }; return MAT[d.matCode].pages; }
+  const out = []; for (const id of d.materials || []) { const p = await getImage(id); if (p) out.push(p); } return out;
+}
+// Teacher: change the rule, add or remove class material pages
+function setPicRule(r) { const d = deck(); d.picRule = r; save(d); pushPicRule(d); render(); }
+async function pushPicRule(d) {
+  if (!isTeacher() || !window.FB || !sharesOf(d).length) return;
+  const pages = []; for (const id of d.materials || []) { const p = await getImage(id); if (p) pages.push(p); }
+  for (const x of sharesOf(d)) { try { await FB.update('shared/' + x.code, { picRule: d.picRule || 'any', materials: pages.length ? pages : null }); } catch (e) { console.warn(e); } }
+}
+const MAX_PAGES = 25;
+async function addMaterials(input) {
+  const files = [...(input.files || [])]; input.value = ''; const d = deck(); if (!files.length || !d) return;
+  d.materials = d.materials || []; matMsg = '⏳ Adding pages…'; renderSheet();
+  let added = 0, skipped = 0;
+  try {
+    for (const f of files) {
+      if (/pdf/i.test(f.type) || /\.pdf$/i.test(f.name)) {
+        const lib = await loadPdfJs(), pdf = await lib.getDocument({ data: await f.arrayBuffer() }).promise;
+        for (let p = 1; p <= pdf.numPages; p++) {
+          if (d.materials.length >= MAX_PAGES) { skipped++; continue; }
+          const pg = await pdf.getPage(p), v1 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 1200 / Math.max(v1.width, v1.height) });
+          const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+          const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+          await pg.render({ canvasContext: x, viewport: vp }).promise;
+          const id = uid(); await putImage(id, c.toDataURL('image/jpeg', 0.75)); d.materials.push(id); added++;
+        }
+      } else if (/^image\//.test(f.type)) {
+        if (d.materials.length >= MAX_PAGES) { skipped++; continue; }
+        const id = uid(); await putImage(id, await shrinkImage(await fileToDataURL(f), 1200)); d.materials.push(id); added++;
+      }
+    }
+    matMsg = `✓ Added ${added} page${added === 1 ? '' : 's'}.` + (skipped ? ` ${skipped} left out: the limit is ${MAX_PAGES} pages per deck.` : '');
+  } catch (e) { console.warn(e); matMsg = 'That file couldn’t be opened.' + techCode(e); }
+  save(d); await pushPicRule(d); render();
+}
+function removeMaterial(i) {
+  const d = deck(); if (!confirm('Remove this page from the class materials?')) return;
+  dropImage(d.materials[i]); d.materials.splice(i, 1); save(d); pushPicRule(d); render();
+}
+function picRuleMenuHTML(d) {
+  const r = d.picRule || 'any', n = (d.materials || []).length;
+  return `<hr><p style="margin:0 0 4px"><b>🖼️ Student pictures</b></p>
+    <div class="seg2">${PIC_RULES.map(([k, l]) => `<button class="${r === k ? 'on' : ''}" onclick="setPicRule('${k}')">${l}</button>`).join('')}</div>
+    <p class="muted" style="margin:0 0 8px">${{ any: 'Students can add any picture to their cards.', class: 'Students can only pick a page from your class materials below, then crop the part they want.', off: 'Students can’t add pictures to this deck.' }[r]}${sharesOf(d).length ? ' This also changes copies students already have.' : ' Applies to students who get this deck with a share code.'}</p>
+    ${r === 'class' ? `<p style="margin:8px 0 4px"><b>Class materials</b> <span class="muted">(${n} of ${MAX_PAGES} pages)</span></p>
+      ${n ? `<div class="matgrid">${d.materials.map((id, i) => `<div class="matthumb">${imgTag(id, 'mimg')}<button class="icon danger" aria-label="Remove page" onclick="removeMaterial(${i})">✕</button></div>`).join('')}</div>` : '<p class="muted" style="margin:0">No pages yet. Add your slides or handout as a PDF, or screenshots.</p>'}
+      <input type="file" id="matIn" accept="application/pdf,.pdf,image/*" multiple hidden onchange="addMaterials(this)">
+      <button class="mt" ${n >= MAX_PAGES ? 'disabled' : ''} onclick="$('matIn').click()">＋ Add PDF or pictures</button>
+      ${matMsg ? `<div class="msg info">${esc(matMsg)}</div>` : ''}` : ''}`;
+}
+
+// Student: pick a page, then crop it
+let CROP = null, matMsg = '';
+function classPickerHTML() {
+  const d = deck(), code = d.matCode, pages = code ? (MAT[code] || {}).pages : state.matPages;
+  if (!pages) { classPages(d).then(p => { if (!code) state.matPages = p; showPicPreview(); }); return '<p class="muted">Loading class materials…</p>'; }
+  if (!pages.length) return `<p class="muted">${code && MAT[code].failed ? 'Class materials can’t load right now. Check that you’re signed in and online.' : 'Your teacher hasn’t added class materials for pictures yet.'}</p>`;
+  if (state.matPage === undefined || state.matPage === null)
+    return `<p class="muted" style="margin:0 0 8px">Tap a page from your class materials.</p>
+      <div class="matgrid">${pages.map((p, i) => `<button class="matthumb pick" aria-label="Page ${i + 1}" onclick="state.matPage=${i};showPicPreview()"><img src="${p}" class="mimg" alt="Page ${i + 1}"></button>`).join('')}</div>`;
+  return `<p class="muted" style="margin:0 0 8px">Drag a box around the part you want. Or use the whole page.</p>
+    <canvas id="cropCv" class="cropcv"></canvas>
+    <div class="row mt"><button class="grow" onclick="state.matPage=null;showPicPreview()">← Pages</button>
+      <button class="grow" onclick="useCrop(true)">Whole page</button>
+      <button class="grow primary" onclick="useCrop(false)">✓ Use this part</button></div>`;
+}
+function initCrop() {
+  const cv = $('cropCv'); if (!cv) return;
+  const d = deck(), pages = d.matCode ? (MAT[d.matCode] || {}).pages : state.matPages, src = pages && pages[state.matPage]; if (!src) return;
+  const im = new Image();
+  im.onload = () => {
+    const avail = cv.parentElement.clientWidth || 600, w = Math.round(Math.min(avail, window.innerHeight * 0.6 * im.naturalWidth / im.naturalHeight)), k = w / im.naturalWidth;
+    cv.style.width = w + 'px'; cv.width = w; cv.height = Math.round(im.naturalHeight * k);
+    CROP = { im, k, r: null, a: null };
+    const draw = () => { const x = cv.getContext('2d'); x.drawImage(im, 0, 0, cv.width, cv.height);
+      if (CROP.r) { const { x0, y0, x1, y1 } = CROP.r; x.fillStyle = 'rgba(0,0,0,.45)'; x.beginPath(); x.rect(0, 0, cv.width, cv.height);
+        x.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)); x.fill('evenodd');
+        x.strokeStyle = '#046A38'; x.lineWidth = 3; x.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)); } };
+    const pt = e => { const b = cv.getBoundingClientRect(); return [Math.max(0, Math.min(cv.width, (e.clientX - b.left) * cv.width / b.width)), Math.max(0, Math.min(cv.height, (e.clientY - b.top) * cv.height / b.height))]; };
+    cv.onpointerdown = e => { e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (_) {} const [x, y] = pt(e); CROP.r = { x0: x, y0: y, x1: x, y1: y }; CROP.a = true; draw(); };
+    cv.onpointermove = e => { if (!CROP.a) return; const [x, y] = pt(e); CROP.r.x1 = x; CROP.r.y1 = y; draw(); };
+    cv.onpointerup = cv.onpointercancel = () => { CROP.a = false; };
+    draw();
+  };
+  im.src = src;
+}
+async function useCrop(whole) {
+  if (!CROP) return;
+  const { im, k, r } = CROP;
+  let sx = 0, sy = 0, sw = im.naturalWidth, sh = im.naturalHeight;
+  if (!whole) {
+    if (!r || Math.abs(r.x1 - r.x0) < 12 || Math.abs(r.y1 - r.y0) < 12) { picMsg('Drag a box around the part you want first.'); return; }
+    sx = Math.min(r.x0, r.x1) / k; sy = Math.min(r.y0, r.y1) / k; sw = Math.abs(r.x1 - r.x0) / k; sh = Math.abs(r.y1 - r.y0) / k;
+  }
+  const c = document.createElement('canvas'); c.width = Math.round(sw); c.height = Math.round(sh);
+  c.getContext('2d').drawImage(im, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  state.img = await shrinkImage(c.toDataURL('image/jpeg', 0.9)); state.imgChanged = true; state.matPage = null; CROP = null; showPicPreview();
+}
 
 let inFrame = false;
 try { inFrame = window.self !== window.top; } catch (_) { inFrame = true; }
@@ -960,7 +1091,7 @@ const HELP = [
   { id: 'deck', icon: '🗂️', t: 'Make a deck', s: ['On the home screen, tap ＋ New deck.', 'Type your class, like Biology, and a name, like Cells.', 'Pick a card style, then tap Make deck.', 'Make one deck for each unit or chapter.'] },
   { id: 'card', icon: '🃏', t: 'Make a card', s: ['Open your deck and tap ＋ Add a card.', 'Type the word. If it looks misspelled, tap the suggestion.', 'Tap 🔊 to hear it, and 🐢 to hear it in parts.', 'Say the word. You get 3 tries.', 'Write the meaning: type it, tap 🎤 Talk to type, or tap ✍️ to write by hand.'] },
   { id: 'say', icon: '🎤', t: 'Say it isn’t hearing me', s: ['Tap the 🎤, say the whole word, then tap the 🎤 again.', 'Talk at a normal volume, close to the iPad or computer.', 'Listen with 🔊 or 🐢 first, then try again.', 'On an iPad, tap 🎙️ Record & compare. Record yourself, then play it next to the computer.', 'Still stuck after 3 tries? Tap Move on. That’s OK!'] },
-  { id: 'pic', icon: '🖼️', t: 'Add a picture or write by hand', s: ['Pictures are optional. Use them if they help you remember.', 'Take a screenshot of your class slides or notes.', 'On a Mac, press Cmd + Ctrl + Shift + 4, then tap 📋 Paste picture.', 'On an iPad, save the screenshot to Photos, then tap 🖼️ Choose picture.', 'To write the meaning by hand, tap ✍️ Write it by hand and use your Crayon or finger.'] },
+  { id: 'pic', icon: '🖼️', t: 'Add a picture or write by hand', s: ['Pictures are optional. Use them if they help you remember.', 'Take a screenshot of your class slides or notes.', 'On a Mac, press Cmd + Ctrl + Shift + 4, then tap 📋 Paste picture.', 'On an iPad, save the screenshot to Photos, then tap 🖼️ Choose picture.', 'If your teacher asked for class materials only, tap a page, drag a box around the part you want, and tap Use this part.', 'To write the meaning by hand, tap ✍️ Write it by hand and use your Crayon or finger.'] },
   { id: 'study', icon: '📚', t: 'Study tools', s: ['🃏 Study: flip each card and hear it read aloud.', '🗣️ Say it practice: listen, then say each word.', '🎧 Hear word → pick meaning, and 🔁 Hear meaning → pick word: little quizzes.', '📅 Timeline: put cards in order by date (needs years on 3+ cards).', 'Tap ☆ on a tricky card to star it. Then use ⭐ Practice starred.'] },
   { id: 'get', icon: '🔗', t: 'Get a deck from my teacher', s: ['On the home screen, tap 🔗 Get a deck from my teacher.', 'Type the code your teacher gives you.', 'The deck is now yours. You can add cards, star cards and study it.'] },
   { id: 'menu', icon: '⋯', t: 'Rename, print or change a deck', s: ['Open the deck and tap ⋯ Deck at the top.', 'Change the name or class, then tap Save name.', 'Pick a card style, or turn syllable help on or off.', '🖨 Print & cut prints your cards to cut out.', '📑 Duplicate deck makes a new deck from the cards you pick.'] },
@@ -970,6 +1101,7 @@ const HELP = [
   { id: 'progress', teacher: true, icon: '📊', t: 'See how students are doing', s: ['Open the shared deck and tap 📊 How are my students doing?', 'Pick a class tab.', 'You’ll see which words students starred and which they missed.', 'Voice recordings are never saved.'] },
   { id: 'import', teacher: true, icon: '📄', t: 'Add many cards from a PDF or list', s: ['Open the deck and tap 📄 Add many cards from a PDF or list.', 'Choose a typed PDF, or paste a list (word – definition, one per line).', 'Check every row: fix it, uncheck it, or tap ⤴ to join a split definition.', 'Tap ＋ Add cards. Scanned pages and photos won’t work.'] },
   { id: 'library', teacher: true, icon: '📚', t: 'Teacher library', s: ['To share with teachers: open the deck, then tap 📚 Add to Teacher library in the Share box.', 'To use another teacher’s deck: on the home screen, tap 📚 Teacher library, find it, and tap Copy.', 'Your copy is yours to change. It doesn’t change theirs.'] },
+  { id: 'pics', teacher: true, icon: '🖼️', t: 'Control student pictures', s: ['Open the deck and tap ⋯ Deck.', 'Under Student pictures, pick Any, Class materials only, or Off.', 'For Class materials only, tap ＋ Add PDF or pictures and add your slides or handout (up to 25 pages).', 'Students then pick a page and crop the part they want. They can’t paste or choose other pictures.', 'Changes reach students who already copied the deck the next time they add or edit a card.'] },
   { id: 'split', teacher: true, icon: '📑', t: 'Split a deck in two', s: ['Open the deck and tap ⋯ Deck → 📑 Duplicate deck.', 'Name the new deck, like Animal Cells.', 'Uncheck the cards that don’t belong, then tap Make the new deck.', 'Do it again for the other half, like Plant Cells.'] },
 ];
 const HELP_FOR = { home: 'deck', newDeck: 'deck', create: 'card', edit: 'syl', study: 'study', quiz: 'study', timeline: 'study', getDeck: 'get', print: 'menu', copyDeck: 'split', import: 'import', progress: 'progress', library: 'library', deck: 'study' };
@@ -999,7 +1131,7 @@ function renderHelp() {
 /* ---------- ⋯ Deck menu (header button on every screen inside a deck) ---------- */
 const DECK_VIEWS = ['deck', 'create', 'edit', 'study', 'quiz', 'practice', 'timeline', 'print', 'progress', 'copyDeck', 'import'];
 let menuOpen = false, menuMsg = '';
-function openDeckMenu() { if (!deck()) return; menuOpen = true; menuMsg = ''; $('sheet').hidden = false; renderSheet(); }
+function openDeckMenu() { if (!deck()) return; menuOpen = true; menuMsg = ''; matMsg = ''; $('sheet').hidden = false; renderSheet(); }
 function closeDeckMenu() { menuOpen = false; $('sheet').hidden = true; }
 function renderSheet() {
   const d = deck(); if (!d) return closeDeckMenu();
@@ -1016,6 +1148,7 @@ function renderSheet() {
     <hr><p style="margin:0 0 4px"><b>🔤 Syllable help</b></p>
     <div class="seg2">${[['auto', 'Auto'], ['always', 'Always'], ['off', 'Off']].map(([k, l]) => `<button class="${sylMode() === k ? 'on' : ''}" onclick="setSylMode('${k}')">${l}</button>`).join('')}</div>
     <p class="muted" style="margin:0">${{ auto: 'Long words (3+ syllables) are broken into syllables. Short words and names like “Battle of” are read whole.', always: 'Every word is broken into syllables.', off: 'No syllable breakdown. 🐢 reads the word slowly instead.' }[sylMode()]}</p>
+    ${isTeacher() ? picRuleMenuHTML(d) : ''}
     <hr><p style="margin:0"><b>🎨 Card style</b> <span class="muted">${esc(themeOf(d).name)}</span></p>${swatchesHTML(themeOf(d).id, 'setTheme')}
     <hr><div class="optrow" style="margin-top:0">
       <button ${n ? '' : 'disabled'} onclick="closeDeckMenu();go('print',{deckId:'${d.id}',layout:'fold',starredOnly:false,saveInk:false})">🖨 Print &amp; cut</button>
@@ -1024,6 +1157,7 @@ function renderSheet() {
     <p class="muted" style="margin:0 0 8px">Make a new deck from some or all of these cards, like splitting Cells into Animal Cells and Plant Cells.</p>
     <button ${n ? '' : 'disabled'} onclick="closeDeckMenu();go('copyDeck',{deckId:'${d.id}'})">📑 Duplicate deck…</button>
     <hr><button class="danger" onclick="deleteDeck()">🗑 Delete this deck</button>`;
+  hydrateImages();
 }
 function renameDeck() {
   const d = deck(), name = $('rnName').value.trim(), sub = $('rnSub').value.trim() || 'Other';
@@ -1094,6 +1228,7 @@ function hearRow() {
 }
 function vCreate() {
   const d = deck(); if (!d) return go('home');
+  if (state.step === 4 && !state.ruleChecked) { state.ruleChecked = true; refreshPicRule(d); }
   $('title').textContent = d.name;
   const s = state; let h = '';
   if (s.step === 1) {
@@ -1427,6 +1562,7 @@ function saveCard() {
 /* ---------- Edit a card ---------- */
 function vEdit() {
   const c = card(state.cardId); if (!c) return go('deck', { deckId: state.deckId });
+  if (!state.ruleChecked) { state.ruleChecked = true; refreshPicRule(deck()); }
   $('title').textContent = 'Edit card';
   if (c.imgId && state.img === undefined) {
     state.img = null; state.imgLoading = true;
@@ -1553,6 +1689,9 @@ async function makeCopyDeck() {
   const d = deck(), name = $('cpName').value.trim(), sub = $('cpSub').value.trim() || 'Other';
   if (!name) { $('cpName').focus(); return; }
   const nd = { id: uid(), name, subject: sub, theme: d.theme, sylMode: d.sylMode || 'auto', cards: [] };
+  if (d.picRule && d.picRule !== 'any') nd.picRule = d.picRule;
+  if (d.matCode) nd.matCode = d.matCode;
+  if (d.materials && d.materials.length) nd.materials = await Promise.all(d.materials.map(async id => { const p = await getImage(id), n = uid(); if (p) await putImage(n, p); return n; }));
   for (const c of d.cards) if (state.pick.has(c.id)) nd.cards.push(await copyCardData(c));
   DB.decks.push(nd); save(nd);
   go('deck', { deckId: nd.id, doneMsg: `✓ Made “${name}” with ${nd.cards.length} card${nd.cards.length === 1 ? '' : 's'}.` });
@@ -2013,7 +2152,8 @@ async function deckSnapshot(d) {
     if (c.hand) { const hm = await getImage(c.hand); if (hm) x.handImg = hm; }
     cards.push(x);
   }
-  return { sylMode: d.sylMode || 'auto', owner: user.uid, teacher: user.displayName || user.email, name: d.name, subject: d.subject, theme: d.theme || 'mint', cards, updatedAt: Date.now() };
+  const materials = []; for (const id of d.materials || []) { const p = await getImage(id); if (p) materials.push(p); }
+  return { picRule: d.picRule || 'any', ...(materials.length ? { materials } : {}), sylMode: d.sylMode || 'auto', owner: user.uid, teacher: user.displayName || user.email, name: d.name, subject: d.subject, theme: d.theme || 'mint', cards, updatedAt: Date.now() };
 }
 function shareStatus(msg) { state.shareMsg = msg; if (view === 'deck') render(); }
 // Add a code for one class (the first one too)
@@ -2090,6 +2230,9 @@ function copyFromSnapshot(sh, extra) {
     if (typeof c.handImg === 'string' && c.handImg.startsWith('data:image/')) { n.hand = uid(); putImage(n.hand, c.handImg).then(ok => { if (ok) { n.handUp = true; save(nd); } }); }
     nd.cards.push(n);
   });
+  if (['class', 'off'].includes(sh.picRule)) nd.picRule = sh.picRule;
+  if (nd.fromCode) nd.matCode = nd.fromCode;
+  else if (Array.isArray(sh.materials)) nd.materials = sh.materials.filter(x => typeof x === 'string' && x.startsWith('data:image/')).slice(0, MAX_PAGES).map(p => { const id = uid(); putImage(id, p); return id; });
   DB.decks.push(nd); save(nd);
   return nd;
 }
