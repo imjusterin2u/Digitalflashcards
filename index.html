@@ -2214,7 +2214,7 @@ async function getDeck() {
   m.innerHTML = `<div class="msg info">Looking for the deck…</div>`;
   let sh;
   try { sh = await FB.get('shared/' + code); } catch (e) { m.innerHTML = `<div class="msg try">Couldn't look it up. (${esc(e.code || e.message)})</div>`; return; }
-  if (!sh || !sh.cards) { m.innerHTML = `<div class="msg try">No deck has the code <b>${esc(code)}</b>. Check the letters and try again.</div>`; return; }
+  if (!sh || !sh.owner) { m.innerHTML = `<div class="msg try">No deck has the code <b>${esc(code)}</b>. Check the letters and try again.</div>`; return; }
   if (DB.decks.some(d => d.fromCode === code) && !confirm('You already have this deck. Get another fresh copy?')) return;
   const nd = copyFromSnapshot(sh, { fromLabel: sh.label ? String(sh.label) : '', fromCode: code });
   go('deck', { deckId: nd.id });
