@@ -132,6 +132,8 @@ details.opts[open] > summary::after{content:' ▾'}
 .pickpdf>.row{position:sticky;bottom:-1px;background:#fff;padding:8px 0;margin-bottom:-4px}
 .cropcv{margin:0 auto;max-width:100%;border:1px solid var(--steel);border-radius:10px;touch-action:none;cursor:crosshair;display:block}
 .fillbox{border:2px solid var(--forest)}.needs{color:var(--forest);font-weight:600}
+.sheet.drawsheet{max-width:860px}
+.pad.plain{background:#fff}
 .pickrow{cursor:pointer}.pickrow input{width:26px;height:26px;flex:none}
 .improw{display:flex;gap:8px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--steel)}
 .improw>input{width:26px;height:26px;margin-top:12px;flex:none}.improw textarea{min-height:60px;margin-top:6px}.improw.off .grow{opacity:.45}
@@ -200,6 +202,7 @@ details.opts[open] > summary::after{content:' ▾'}
      style="display:inline-block;margin:6px 0 0 8px;background:#046A38;color:#fff;padding:10px 16px;border-radius:12px;text-decoration:none">Open full version ↗</a>
 </div>
 <main id="app"></main>
+<div id="drawBg" class="sheet-bg" hidden><div class="sheet drawsheet" role="dialog" aria-label="Draw a picture"><div id="drawBody"></div></div></div>
 <div id="helpBg" class="sheet-bg" hidden onclick="if(event.target===this)closeHelp()"><div class="sheet" role="dialog" aria-label="Help"><div id="helpBody"></div></div></div>
 <div id="sheet" class="sheet-bg" hidden onclick="if(event.target===this)closeDeckMenu()"><div class="sheet" role="dialog" aria-label="Deck options"><div id="sheetBody"></div></div></div>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
@@ -805,11 +808,11 @@ function picBoxHTML() {
   if (state.img && rule !== 'any') return `<img src="${state.img}" class="cimg" alt="Card picture">
     <div class="row mt">${rule === 'class' ? `<button class="grow" onclick="state.img=null;state.imgChanged=true;showPicPreview()">🔄 Change</button>` : ''}
     <button class="grow danger" onclick="state.img=null;state.imgChanged=true;showPicPreview()">✕ Remove</button></div>`;
-  if (rule === 'class') { setTimeout(initCrop, 0); return `<div class="msg info" style="margin-top:0">📚 Your teacher asked for pictures from your class materials only.</div>${classPickerHTML()}<div id="picMsg"></div>`; }
+  if (rule === 'class') { setTimeout(initCrop, 0); return `<div class="msg info" style="margin-top:0">📚 Your teacher asked for pictures from your class materials only. You can also draw your own.</div>${state.matPage == null ? `<div class="row" style="margin-bottom:10px"><button class="grow" onclick="openDraw()">✏️ Draw a picture</button></div>` : ''}${classPickerHTML()}<div id="picMsg"></div>`; }
   if (state.img) return `<img src="${state.img}" class="cimg" alt="Card picture">
     <div class="row mt"><button class="grow" onclick="pickPicture()">🔄 Change</button>
     <button class="grow danger" onclick="state.img=null;state.imgChanged=true;showPicPreview()">✕ Remove</button></div>`;
-  return `<div class="row"><button class="grow" onclick="pastePicture()">📋 Paste picture</button><button class="grow" onclick="pickPicture()">🖼️ Choose picture</button></div>
+  return `<div class="row"><button class="grow" onclick="pastePicture()">📋 Paste picture</button><button class="grow" onclick="pickPicture()">🖼️ Choose picture</button><button class="grow" onclick="openDraw()">✏️ Draw a picture</button></div>
     <p class="muted" style="margin:8px 0 0">📸 Take a screenshot of your class slides or notes${IS_MAC ? ' (<b>Cmd + Ctrl + Shift + 4</b>), then tap Paste.' : ', save it to Photos, then tap Choose picture.'}</p><div id="picMsg"></div>`;
 }
 const picUI = () => picRule(deck()) === 'off' && !state.img && !state.imgLoading ? '' : `<label>Picture <span class="muted" style="font-weight:400">(optional)</span></label><div id="picBox">${picBoxHTML()}</div>`;
@@ -1000,7 +1003,7 @@ if (inFrame) srBroken = true; // pages inside the Google Arcade can't use the mi
 
 /* ---------- Router ---------- */
 let view = 'home', state = {};
-function go(v, s = {}) { if (helpOpen) closeHelp(); stopListening(); hush(); if (v !== 'create') releaseMic(); else if (recorder) { try { recorder.stop(); } catch (_) {} } view = v; state = s; render(); window.scrollTo(0, 0); }
+function go(v, s = {}) { if (helpOpen) closeHelp(); if (!$('drawBg').hidden) closeDraw(false); stopListening(); hush(); if (v !== 'create') releaseMic(); else if (recorder) { try { recorder.stop(); } catch (_) {} } view = v; state = s; render(); window.scrollTo(0, 0); }
 function goBack() {
   if (view === 'create' && state.step > 1 && state.step < 5 && !confirm('Leave without saving this card?')) return;
   if (['create', 'study', 'quiz', 'edit', 'print', 'timeline', 'practice', 'progress', 'copyDeck', 'import'].includes(view) && !(view === 'progress' && !state.deckId)) go('deck', { deckId: state.deckId }); else go('home');
@@ -1145,7 +1148,7 @@ const HELP = [
   { id: 'card', icon: '🃏', t: 'Make a card', s: ['Open your deck and tap ＋ Add a card.', 'Type the word. If it looks misspelled, tap the suggestion.', 'Tap 🔊 to hear it, and 🐢 to hear it in parts.', 'Say the word. You get 3 tries.', 'Write the meaning: type it, tap 🎤 Talk to type, or tap ✍️ to write by hand.'] },
   { id: 'say', icon: '🎤', t: 'Say it isn’t hearing me', s: ['Tap the 🎤, say the whole word, then tap the 🎤 again.', 'Talk at a normal volume, close to the iPad or computer.', 'Listen with 🔊 or 🐢 first, then try again.', 'On an iPad, tap 🎙️ Record & compare. Record yourself, then play it next to the computer.', 'Still stuck after 3 tries? Tap Move on. That’s OK!'] },
   { id: 'fill', icon: '✍️', t: 'Words that need my meaning', s: ['Some teachers give you the words, and you write the meanings.', 'Open the deck and tap ✍️ Start.', 'Listen to the word, then say it.', 'Write what it means in your own words. Add a picture if it helps.', 'Tap Next word until they’re all done. Then use the study tools.'] },
-  { id: 'pic', icon: '🖼️', t: 'Add a picture or write by hand', s: ['Pictures are optional. Use them if they help you remember.', 'Take a screenshot of your class slides or notes.', 'On a Mac, press Cmd + Ctrl + Shift + 4, then tap 📋 Paste picture.', 'On an iPad, save the screenshot to Photos, then tap 🖼️ Choose picture.', 'If your teacher asked for class materials only, tap a page, drag a box around the part you want, and tap Use this part.', 'To write the meaning by hand, tap ✍️ Write it by hand and use your Crayon or finger.'] },
+  { id: 'pic', icon: '🖼️', t: 'Add a picture or write by hand', s: ['Pictures are optional. Use them if they help you remember.', 'Take a screenshot of your class slides or notes.', 'On a Mac, press Cmd + Ctrl + Shift + 4, then tap 📋 Paste picture.', 'On an iPad, save the screenshot to Photos, then tap 🖼️ Choose picture.', 'If your teacher asked for class materials only, tap a page, drag a box around the part you want, and tap Use this part.', 'You can also tap ✏️ Draw a picture and draw your own with your Crayon or finger.', 'To write the meaning by hand, tap ✍️ Write it by hand and use your Crayon or finger.'] },
   { id: 'study', icon: '📚', t: 'Study tools', s: ['🃏 Study: flip each card and hear it read aloud.', '🗣️ Say it practice: listen, then say each word.', '🎧 Hear word → pick meaning, and 🔁 Hear meaning → pick word: little quizzes.', '📅 Timeline: put cards in order by date (needs years on 3+ cards).', 'Tap ☆ on a tricky card to star it. Then use ⭐ Practice starred.'] },
   { id: 'get', icon: '🔗', t: 'Get a deck from my teacher', s: ['On the home screen, tap 🔗 Get a deck from my teacher.', 'Type the code your teacher gives you.', 'The deck is now yours. You can add cards, star cards and study it.'] },
   { id: 'menu', icon: '⋯', t: 'Rename, print or change a deck', s: ['Open the deck and tap ⋯ Deck at the top.', 'Change the name or class, then tap Save name.', 'Pick a card style, or turn syllable help on or off.', '🖨 Print & cut prints your cards to cut out.', '📑 Duplicate deck makes a new deck from the cards you pick.'] },
@@ -1877,12 +1880,12 @@ function addImported() {
 /* ---------- Handwriting pad ----------
    Card-shaped pad for a finger, Apple Pencil or Logitech Crayon. Once a pen is used, finger/palm touches are
    ignored. Strokes are kept (for undo) in normalized 0–1 coordinates and saved as a transparent PNG. */
-const PAD = { ratio: 1.46, colors: ['#1d2a44', '#1e5bd8', '#c62828', '#046A38'] };
+const PAD = { ratio: 1.46, colors: ['#1d2a44', '#1e5bd8', '#c62828', '#046A38'], drawColors: ['#1d2a44', '#1e5bd8', '#c62828', '#046A38', '#e67e22', '#f2c200', '#7b3fa0', '#8d5524'] };
 function padHTML() {
-  const p = state.pad || (state.pad = { strokes: [], color: PAD.colors[0], size: 'thin', tool: 'pen' });
-  return `<div class="pad"><canvas id="padC" aria-label="Writing area"></canvas></div>
+  const p = state.pad || (state.pad = { strokes: [], color: PAD.colors[0], size: 'thin', tool: 'pen' }), colors = p.drawing ? PAD.drawColors : PAD.colors;
+  return `<div class="pad${p.drawing ? ' plain' : ''}"><canvas id="padC" aria-label="${p.drawing ? 'Drawing area' : 'Writing area'}"></canvas></div>
     <div class="padtools">
-      ${PAD.colors.map(c => `<button class="dot ${p.tool === 'pen' && p.color === c ? 'on' : ''}" style="background:${c}" aria-label="Pen color" onclick="padSet({color:'${c}',tool:'pen'})"></button>`).join('')}
+      ${colors.map(c => `<button class="dot ${p.tool === 'pen' && p.color === c ? 'on' : ''}" style="background:${c}" aria-label="Pen color" onclick="padSet({color:'${c}',tool:'pen'})"></button>`).join('')}
       <button class="tool ${p.size === 'thin' && p.tool === 'pen' ? 'on' : ''}" onclick="padSet({size:'thin',tool:'pen'})">✏️ Thin</button>
       <button class="tool ${p.size === 'thick' && p.tool === 'pen' ? 'on' : ''}" onclick="padSet({size:'thick',tool:'pen'})">🖍️ Thick</button>
       <button class="tool ${p.tool === 'erase' ? 'on' : ''}" onclick="padSet({tool:'erase'})">🧽 Eraser</button>
@@ -1890,9 +1893,9 @@ function padHTML() {
       <button onclick="padClear()">🗑 Clear</button>
     </div>`;
 }
-function padSet(o) { Object.assign(state.pad, o); const t = document.querySelector('.padtools'); if (t) t.outerHTML = padHTML().replace(/^[\s\S]*?<\/div>\s*/, ''); }
+function padSet(o) { Object.assign(state.pad, o); const t = document.querySelector('#drawBg:not([hidden]) .padtools') || document.querySelector('.padtools'); if (t) t.outerHTML = padHTML().replace(/^[\s\S]*?<\/div>\s*/, ''); }
 function padUndo() { state.pad.strokes.pop(); padDraw(); }
-function padClear() { if (state.pad.strokes.length && !confirm('Clear your writing?')) return; state.pad.strokes = []; padDraw(); }
+function padClear() { if (state.pad.strokes.length && !confirm(state.pad.drawing ? 'Clear your drawing?' : 'Clear your writing?')) return; state.pad.strokes = []; padDraw(); }
 function strokeWidth(st, w) { return st.tool === 'erase' ? w * 0.05 : w * (st.size === 'thick' ? 0.011 : 0.005); }
 function drawStrokes(ctx, strokes, w, h) {
   ctx.clearRect(0, 0, w, h); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -1938,6 +1941,33 @@ function initPad() {
   const end = e => { if (cur && e.pointerId === cur.id) cur = null; };
   c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
 }
+/* ---------- Draw a picture (same pad, in its own panel; saved as the card's picture) ---------- */
+let drawStash = null;
+function openDraw() {
+  const held = $('padC'); if (held) held.id = 'padC_hold';     // the meaning pad, if open, waits underneath
+  drawStash = { pad: state.pad };
+  state.pad = state.drawPad || { strokes: [], color: PAD.drawColors[0], size: 'thick', tool: 'pen', drawing: true };
+  $('drawBody').innerHTML = `<div class="sechead"><b style="font-size:1.1em">✏️ Draw a picture</b><button class="icon" aria-label="Close" onclick="closeDraw(false)">✕</button></div>
+    <p class="muted" style="margin:4px 0 10px">Draw something that helps you remember “${esc(state.term || '')}”.</p>${padHTML()}
+    <div class="row mt"><button class="grow" onclick="closeDraw(false)">Cancel</button><button class="grow primary" onclick="closeDraw(true)">✓ Use my drawing</button></div>`;
+  $('drawBg').hidden = false; initPad();
+}
+function closeDraw(use) {
+  if ($('drawBg').hidden) return;
+  if (use) {
+    if (!state.pad.strokes.some(st => st.tool === 'pen')) { alert('Draw something first, or tap Cancel.'); return; }
+    const w = 1000, h = Math.round(w / PAD.ratio), ink = document.createElement('canvas'), out = document.createElement('canvas');
+    ink.width = out.width = w; ink.height = out.height = h; drawStrokes(ink.getContext('2d'), state.pad.strokes, w, h);
+    const x = out.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.drawImage(ink, 0, 0);
+    state.img = out.toDataURL('image/jpeg', 0.85); state.imgChanged = true; state.matPage = null;
+  }
+  state.drawPad = use ? null : state.pad;   // Cancel keeps the drawing for next time; Use starts fresh
+  state.pad = drawStash ? drawStash.pad : null; drawStash = null;
+  $('drawBody').innerHTML = ''; $('drawBg').hidden = true; window.onresize = null;
+  const held = $('padC_hold'); if (held) held.id = 'padC';
+  showPicPreview();
+}
+
 function padToPNG() {
   const strokes = (state.pad && state.pad.strokes || []).filter(st => st.tool !== 'erase' || true);
   if (!strokes.some(st => st.tool === 'pen')) return null;
@@ -2586,6 +2616,7 @@ $('importFile').addEventListener('change', e => {
 
 /* ---------- Keyboard shortcuts (MacBooks / iPad keyboards) ---------- */
 document.addEventListener('keydown', e => {
+  if (!$('drawBg').hidden) { if (e.key === 'Escape') closeDraw(false); return; }
   if (helpOpen) { if (e.key === 'Escape') closeHelp(); return; }
   if (menuOpen) { if (e.key === 'Escape') closeDeckMenu(); return; }
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
