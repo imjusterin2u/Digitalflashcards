@@ -298,7 +298,7 @@ async function signIn() {
   try { await FB.signIn(); }
   catch (e) {
     signInError = e.code === 'auth/unauthorized-domain' ? 'This website isn\'t approved for sign-in yet. Ask your teacher.'
-      : (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') ? '' : 'Sign-in didn\'t work. Try again.' + (DEBUG ? ' (Code: ' + (e.code || e.message) + ')' : '');
+      : (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') ? '' : 'Sign-in didn\'t work. Try again. (Code: ' + String(e.code || e.message || 'unknown').replace('auth/', '') + ')';
     render();
   }
 }
@@ -312,6 +312,7 @@ async function signOutNow() {
 }
 function startCloud() {
   if (!window.FB) return;
+  if (FB.redirectError) FB.redirectError().then(e => { if (e && !user) { signInError = 'Sign-in didn\'t finish. Close this tab, open the app again, and sign in. (Code: ' + String(e.code || e.message || 'unknown').replace('auth/', '') + ')'; if (SAFE_RERENDER.includes(view)) render(); } });
   FB.onAuth(async u => {
     if (u && !/@(hmstudents|hill-murray)\.org$/i.test(u.email || '')) {
       signInError = 'Please sign in with your school account (@hmstudents.org).';
