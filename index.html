@@ -134,6 +134,7 @@ details.opts[open] > summary::after{content:' ▾'}
 .fillbox{border:2px solid var(--forest)}.needs{color:var(--forest);font-weight:600}
 .sheet.drawsheet{max-width:860px}
 .pad.plain{background:#fff}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{border:1px solid var(--steel);border-radius:999px;padding:4px 6px 4px 12px;background:#fff}.chip .linkbtn{min-height:0;padding:0 4px}
 .pickrow{cursor:pointer}.pickrow input{width:26px;height:26px;flex:none}
 .improw{display:flex;gap:8px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--steel)}
 .improw>input{width:26px;height:26px;margin-top:12px;flex:none}.improw textarea{min-height:60px;margin-top:6px}.improw.off .grow{opacity:.45}
@@ -350,6 +351,11 @@ function speak(text, slow = false) {
   u.rate = slow ? Math.min(0.5, DB.settings.rate * 0.6) : DB.settings.rate;
   speechSynthesis.speak(u);
 }
+// Meanings and example sentences: words with a "how it sounds" fix (like bone names) are read the fixed way
+function fixSpeech(text) {
+  return String(text || '').replace(/[A-Za-z][A-Za-z'-]*/g, w => { const e = dictGet(w); return e && e.say && e.txt ? e.say.replace(/-/g, ' ') : w; });
+}
+const sayMeaning = (text, slow) => speak(fixSpeech(text), slow);
 function hush() { if (hasTTS) speechSynthesis.cancel(); partsTok++; }
 
 /* ---------- Syllables ----------
@@ -464,6 +470,27 @@ function learnSay(term, say) {
   if (ws.length === ss.length) ws.forEach((w, i) => setDict(lettersOf(w), 'say', ss[i].toLowerCase(), w.toLowerCase()));
   else setDict(lettersOf(term), 'say', ss.join(' ').toLowerCase(), String(term).toLowerCase());
 }
+function hearNewWord() {
+  const w = $('awWord').value.trim(); if (!w) return $('awWord').focus();
+  const syl = $('awSyl').value.trim(), say = $('awSay').value.trim();
+  sayParts(w, syl && lettersOf(syl) === lettersOf(w) ? syl : null, null, say || null);
+}
+function addWordFix() {
+  const w = $('awWord').value.trim().replace(/\s+/g, ' '); if (!w) return $('awWord').focus();
+  const syl = $('awSyl').value.trim(), say = $('awSay').value.trim().toLowerCase();
+  if (syl && lettersOf(syl) !== lettersOf(w)) { $('awMsg').innerHTML = `<div class="msg try">The syllables need the same letters as the word, with dashes between parts (like clav-i-cle).</div>`; return; }
+  if (syl) learnSyl(w, syl);
+  if (say) { learnSay(w, say); if ($('awTxt').checked && !w.includes(' ')) setDict(lettersOf(w), 'txt', true, w.toLowerCase()); }
+  const keys = {}; w.split(' ').forEach(x => { const k = lettersOf(x); if (k.length >= 3 && !/\d/.test(k)) keys[k] = x.replace(/[^\w'-]/g, ''); });
+  if (isTeacher() && window.FB) { Object.assign(SCHOOL_TERMS, keys); FB.update('terms', keys).catch(e => console.warn('terms', e)); }
+  DB.okWords = [...new Set([...(DB.okWords || []), ...Object.keys(keys)])];
+  save(); state.addOpen = true; state.awMsg = `✓ Added “${w}”.`; render();
+}
+function sayMeaningPreview() {
+  const w = $('awWord').value.trim(), say = $('awSay').value.trim(); if (!w) return $('awWord').focus();
+  speak(`The ${say && $('awTxt').checked ? say.replace(/-/g, ' ') : w} is in this meaning.`);
+}
+function removeOkWord(k) { DB.okWords = (DB.okWords || []).filter(x => x !== k); save(); render(); }
 function removeWordFix(key, school) {
   if (DB.dict) delete DB.dict[key];
   if (school && isTeacher() && window.FB) { delete SCHOOL_DICT[key]; FB.set('dict/' + key, null).catch(() => {}); try { localStorage.setItem('sayit-school-dict', JSON.stringify(SCHOOL_DICT)); } catch (_) {} }
@@ -1153,7 +1180,7 @@ const HELP = [
   { id: 'get', icon: '🔗', t: 'Get a deck from my teacher', s: ['On the home screen, tap 🔗 Get a deck from my teacher.', 'Type the code your teacher gives you.', 'The deck is now yours. You can add cards, star cards and study it.'] },
   { id: 'menu', icon: '⋯', t: 'Rename, print or change a deck', s: ['Open the deck and tap ⋯ Deck at the top.', 'Change the name or class, then tap Save name.', 'Pick a card style, or turn syllable help on or off.', '🖨 Print & cut prints your cards to cut out.', '📑 Duplicate deck makes a new deck from the cards you pick.'] },
   { id: 'move', icon: '📦', t: 'Move or copy a card', s: ['Tap ✏️ on the card.', 'At the bottom, tap 📦 Move or copy to another deck.', 'Pick the deck. Move takes it out of this deck. Copy keeps it in both.'] },
-  { id: 'syl', icon: '🔤', t: 'Fix syllables or how a word sounds', s: ['Tap ✏️ on the card.', 'Syllables: put dashes between the parts, like nu-cle-us.', 'How each part sounds: spell a part the way it should sound, like my-toe-kon-dree-uh.', 'Tap 🐢 to check it, then Save changes. Your fix is remembered for that word.'] },
+  { id: 'syl', icon: '🔤', t: 'Fix syllables or how a word sounds', s: ['Tap ✏️ on the card.', 'Syllables: put dashes between the parts, like nu-cle-us.', 'How each part sounds: spell a part the way it should sound, like my-toe-kon-dree-uh.', 'Tap 🐢 to check it, then Save changes. Your fix is remembered for that word.', 'To add a word without making a card, like a bone name in a meaning, go to ⚙️ Settings → Word fixes → ＋ Add a word.'] },
   { id: 'share', teacher: true, icon: '👩‍🏫', t: 'Share a deck with a class', s: ['Open the deck. In 🔗 Share, type the class, like Period 2, and tap Get a share code.', 'Students tap Get a deck from my teacher and type the code.', 'Make one code per class period to see each class separately.', 'After you change the deck, tap 🔄 Update. Students who already copied it keep their own copy.'] },
   { id: 'progress', teacher: true, icon: '📊', t: 'See how students are doing', s: ['Open the shared deck and tap 📊 How are my students doing?', 'Pick a class tab.', 'You’ll see which words students starred and which they missed.', 'Voice recordings are never saved.'] },
   { id: 'import', teacher: true, icon: '📄', t: 'Add many cards from a PDF or list', s: ['Open the deck and tap 📄 Add many cards from a PDF or list.', 'Choose a typed PDF, or paste a list (word – definition, one per line).', 'Want students to write the meanings? Check Words only, and paste just the words.', 'Check every row: fix it, uncheck it, or tap ⤴ to join a split definition.', 'Tap ＋ Add cards. Scanned pages and photos won’t work.'] },
@@ -1224,7 +1251,7 @@ function renameDeck() {
   render();
 }
 function setSylMode(m) { const d = deck(); d.sylMode = m; save(d); render(); }
-function speakCard(id, side) { const c = card(id); if (c) speak(side === 'term' ? c.term : c.def); }
+function speakCard(id, side) { const c = card(id); if (c) side === 'term' ? speak(c.term) : sayMeaning(c.def); }
 function toggleStar(id) { const c = card(id); if (!c) return; c.star = !c.star; save(deck()); render(); }
 function deleteDeck() {
   const d = deck(); if (!d || !confirm(`Delete “${d.name}” and all its cards?`)) return;
@@ -1323,7 +1350,7 @@ function vCreate() {
       <details class="more" ${s.def ? 'open' : ''}><summary>⌨️ Also type it (optional, so the app can read it aloud)</summary>` : ''}
       <textarea id="def" placeholder="Type or tap 🎤 Talk to type" oninput="state.def=this.value">${esc(s.def || '')}</textarea>
       <div class="row mt">${!srBroken ? `<button id="dictBtn" class="grow" onclick="dictate('def','dictBtn')">🎤 Talk to type</button>` : ''}
-        <button class="grow" onclick="speak($('def').value.trim())">🔊 Read it to me</button></div>
+        <button class="grow" onclick="sayMeaning($('def').value.trim())">🔊 Read it to me</button></div>
       ${s.defMode === 'write' ? '</details>' : SCRIBBLE_TIP}
       <div id="defMsg">${srBroken && s.defMode !== 'write' ? KEYBOARD_TIP : ''}</div>
       ${picUI()}
@@ -1649,7 +1676,7 @@ function vEdit() {
     <p class="muted" style="margin:10px 0 4px">Typed definition${c.hand || state.defMode === 'write' ? ' (optional)' : ''}:</p>
     <textarea id="edef">${esc(c.def)}</textarea>
     <div class="row mt">${!srBroken ? `<button id="edBtn" class="grow" onclick="dictate('edef','edBtn')">🎤 Talk to type</button>` : ''}
-      <button class="grow" onclick="speak($('edef').value.trim())">🔊 Read it to me</button></div>
+      <button class="grow" onclick="sayMeaning($('edef').value.trim())">🔊 Read it to me</button></div>
     <div id="defMsg">${srBroken ? KEYBOARD_TIP : ''}</div>
     ${picUI()}
     ${moreUI(state.ex === undefined ? c.ex : state.ex, state.when === undefined ? c.when : state.when, !!(c.ex || c.when))}
@@ -1989,7 +2016,7 @@ function moreUI(ex, when, open) {
     <label for="ex">Example sentence</label>
     <textarea id="ex" style="min-height:80px" placeholder="The reluctant puppy wouldn't go outside." oninput="state.ex=this.value">${esc(ex || '')}</textarea>
     <div class="row mt">${!srBroken ? `<button id="exBtn" class="grow" onclick="dictate('ex','exBtn')">🎤 Talk to type</button>` : ''}
-      <button class="grow" onclick="speak($('ex').value.trim())">🔊 Read it to me</button></div>
+      <button class="grow" onclick="sayMeaning($('ex').value.trim())">🔊 Read it to me</button></div>
     <label for="when">Year or date <span class="muted" style="font-weight:400">(for the Timeline game)</span></label>
     <input id="when" placeholder="1777   or   April 19, 1775" value="${esc(when || '')}" oninput="state.when=this.value" autocomplete="off">
   </details>`;
@@ -2068,7 +2095,7 @@ function practiceFlip() {
   render();
   if (listening || !DB.settings.autoRead) return;
   const c = card(state.order[state.i]);
-  if (state.flipped) { if (c.def) speak(c.def + (c.ex ? '. Example: ' + c.ex : '')); } else speak(c.term);
+  if (state.flipped) { if (c.def) sayMeaning(c.def + (c.ex ? '. Example: ' + c.ex : '')); } else speak(c.term);
 }
 
 function startStudy(starredOnly) {
@@ -2097,7 +2124,7 @@ function readSide(slow) {
   if (view !== 'study') return; const c = card(state.list[state.i]); if (!c) return;
   if (slow && !state.flipped && sylMode() !== 'off' && hasSplits(c.term, c.syl)) return sayParts(c.term, c.syl, 'studySyl', c.say);
   if (state.flipped && !c.def && !c.ex) return;   // handwritten only: nothing to read
-  speak(state.flipped ? (c.def || '') + (c.ex ? '. Example: ' + c.ex : '') : c.term, slow);
+  if (state.flipped) sayMeaning((c.def || '') + (c.ex ? '. Example: ' + c.ex : ''), slow); else speak(c.term, slow);
 }
 function flipCard() { state.flipped = !state.flipped; render(); if (DB.settings.autoRead) readSide(); }
 function moveCard(n) {
@@ -2121,7 +2148,7 @@ function prepQuestion() {
 }
 function newQuestion() {
   prepQuestion(); render();
-  const c = card(state.order[state.i]); if (!state.reverse || c.def) speak(state.reverse ? c.def : c.term);
+  const c = card(state.order[state.i]); if (!state.reverse || c.def) state.reverse ? sayMeaning(c.def) : speak(c.term);
 }
 function vQuiz() {
   const s = state, d = deck(); if (!d) return go('home');
@@ -2148,7 +2175,7 @@ function vQuiz() {
       ${s.showWord || s.answered ? `<div class="term">${esc(c.term)}</div><div id="quizSyl" class="sylshow"></div>` : ''}`;
   else if (!c.def && c.hand) h += `<p style="margin:0 0 6px"><b>Read the meaning:</b></p>${imgTag(c.hand, 'handimg')}`;
   else h += `<button class="primary big" onclick="speakCard('${c.id}','def')">🔊 Play the meaning</button>
-      <div class="row mt"><button class="grow" onclick="speak(card('${c.id}').def,true)">🐢 Slow</button>
+      <div class="row mt"><button class="grow" onclick="sayMeaning(card('${c.id}').def,true)">🐢 Slow</button>
         <button class="grow" onclick="state.showWord=!state.showWord;render()">${s.showWord ? '🙈 Hide meaning' : '👀 Show meaning'}</button></div>
       ${s.showWord || s.answered ? `<p style="font-size:1.15em;font-weight:600;margin:12px 0 0">${esc(c.def)}</p>` : ''}`;
   h += `</div><p><b>${s.reverse ? 'Which word matches?' : 'Which definition matches?'}</b> <span class="muted">Tap 🔊 to hear an answer.</span></p>`;
@@ -2538,15 +2565,25 @@ function vSettings() {
 function wordFixesPanel() {
   const mine = Object.entries(DB.dict || {}), school = Object.entries(SCHOOL_DICT || {});
   const row = ([k, e], isSchool) => `<div class="prow"><button class="icon" aria-label="Hear" onclick="sayParts(${esc(JSON.stringify(e.w || k))},null,null)">🐢</button>
-    <div class="grow"><b>${esc(e.w || k)}</b><div class="muted" style="font-size:.85em">${e.syl ? esc(e.syl) : ''}${e.syl && e.say ? ' · ' : ''}${e.say ? 'says “' + esc(e.say) + '”' : ''}${isSchool && e.by ? ' · ' + esc(e.by.split('@')[0]) : ''}</div></div>
+    <div class="grow"><b>${esc(e.w || k)}</b><div class="muted" style="font-size:.85em">${e.syl ? esc(e.syl) : ''}${e.syl && e.say ? ' · ' : ''}${e.say ? 'says “' + esc(e.say) + '”' + (e.txt ? ', also in meanings' : '') : ''}${isSchool && e.by ? ' · ' + esc(e.by.split('@')[0]) : ''}</div></div>
     <button class="icon danger" aria-label="Remove fix" onclick="removeWordFix('${k}',${isSchool})">✕</button></div>`;
   let h = `<div class="panel"><b>📖 Word fixes</b>
-    <p class="muted" style="margin:4px 0 8px">When you fix a word's syllables or how it sounds, it's remembered here and used on every card with that word.${isTeacher() ? ' <b>Your fixes are shared with all students.</b>' : ''}</p>`;
+    <p class="muted" style="margin:4px 0 8px">When you fix a word's syllables or how it sounds, it's remembered here and used on every card with that word.${isTeacher() ? ' <b>Your fixes are shared with all students.</b>' : ''}</p>
+    <details class="more" ${state.addOpen ? 'open' : ''}><summary>＋ Add a word</summary>
+      <p class="muted" style="margin:6px 0 0">For words the app doesn't know, like bone names. Adding a word marks it as spelled right${isTeacher() ? ' for everyone' : ''}.</p>
+      <label for="awWord">Word</label><input id="awWord" autocapitalize="off" autocomplete="off" placeholder="clavicle" oninput="$('awSyl').placeholder=this.value.trim()?autoSyl(this.value.trim()):'clav-i-cle'">
+      <label for="awSyl">Syllables <span class="muted" style="font-weight:400">(optional)</span></label><input id="awSyl" autocapitalize="off" autocomplete="off" placeholder="clav-i-cle">
+      <label for="awSay">How each part sounds <span class="muted" style="font-weight:400">(optional)</span></label><input id="awSay" autocapitalize="off" autocomplete="off" placeholder="klav-ih-kul">
+      <label class="toggle mt"><input type="checkbox" id="awTxt" checked> Also read it this way inside meanings</label>
+      <div class="row mt"><button class="grow" onclick="hearNewWord()">🐢 Hear it</button><button class="grow" onclick="sayMeaningPreview()">🔊 Hear it in a sentence</button><button class="grow primary" onclick="addWordFix()">Add word</button></div>
+      <div id="awMsg">${state.awMsg ? `<div class="msg good">${esc(state.awMsg)}</div>` : ''}</div></details>`;
   if (isTeacher()) h += school.length ? school.sort((a, b) => a[0] < b[0] ? -1 : 1).map(x => row(x, true)).join('') : `<p class="muted">No school word fixes yet.</p>`;
   else {
     h += mine.length ? mine.sort((a, b) => a[0] < b[0] ? -1 : 1).map(x => row(x, false)).join('') : `<p class="muted">No word fixes yet.</p>`;
     if (school.length) h += `<p class="muted" style="margin-top:10px">📚 Your teachers have fixed ${school.length} word${school.length === 1 ? '' : 's'} for everyone.</p>`;
   }
+  const ok = (DB.okWords || []).filter(k => !(DB.dict || {})[k] && !(isTeacher() && SCHOOL_DICT[k])).sort();
+  if (ok.length) h += `<p style="margin:12px 0 4px"><b>Spelled right</b> <span class="muted">(${ok.length})</span></p><div class="chips">${ok.map(k => `<span class="chip">${esc(k)} <button class="linkbtn" aria-label="Remove ${esc(k)}" onclick="removeOkWord('${k}')">✕</button></span>`).join('')}</div>`;
   return h + `</div>`;
 }
 function micTest() {
