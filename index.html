@@ -125,6 +125,11 @@ details.opts[open] > summary::after{content:' ▾'}
 .matthumb .mimg{width:100%;display:block;aspect-ratio:4/3;object-fit:contain;background:#fff}
 .matthumb .icon{position:absolute;top:4px;right:4px;min-height:32px;min-width:32px;padding:0;background:#fff}
 .matthumb.pick:hover,.matthumb.pick:focus{outline:3px solid var(--forest)}
+.matthumb.sel{outline:4px solid var(--forest);outline-offset:-4px}
+.pgnum{position:absolute;left:4px;bottom:4px;background:#fff;border-radius:6px;padding:0 6px;font-weight:700;font-size:.85em}
+.matthumb.sel .pgnum{background:var(--forest);color:#fff}
+.pickpdf{border:2px solid var(--forest);border-radius:12px;padding:12px;margin-top:10px}
+.pickpdf>.row{position:sticky;bottom:-1px;background:#fff;padding:8px 0;margin-bottom:-4px}
 .cropcv{margin:0 auto;max-width:100%;border:1px solid var(--steel);border-radius:10px;touch-action:none;cursor:crosshair;display:block}
 .fillbox{border:2px solid var(--forest)}.needs{color:var(--forest);font-weight:600}
 .pickrow{cursor:pointer}.pickrow input{width:26px;height:26px;flex:none}
@@ -858,30 +863,72 @@ async function pushPicRule(d) {
   for (const x of sharesOf(d)) { try { await FB.update('shared/' + x.code, { picRule: d.picRule || 'any', materials: pages.length ? pages : null }); } catch (e) { console.warn(e); } }
 }
 const MAX_PAGES = 25;
+async function renderPdfPage(pdf, p, size, q) {
+  const pg = await pdf.getPage(p), v1 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: size / Math.max(v1.width, v1.height) });
+  const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  await pg.render({ canvasContext: x, viewport: vp }).promise;
+  return c.toDataURL('image/jpeg', q);
+}
+// A PDF opens a page picker (tick the pages to keep); pictures are added straight away
+let matPick = null;
 async function addMaterials(input) {
   const files = [...(input.files || [])]; input.value = ''; const d = deck(); if (!files.length || !d) return;
-  d.materials = d.materials || []; matMsg = '⏳ Adding pages…'; renderSheet();
+  d.materials = d.materials || [];
   let added = 0, skipped = 0;
   try {
-    for (const f of files) {
-      if (/pdf/i.test(f.type) || /\.pdf$/i.test(f.name)) {
-        const lib = await loadPdfJs(), pdf = await lib.getDocument({ data: await f.arrayBuffer() }).promise;
-        for (let p = 1; p <= pdf.numPages; p++) {
-          if (d.materials.length >= MAX_PAGES) { skipped++; continue; }
-          const pg = await pdf.getPage(p), v1 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 1200 / Math.max(v1.width, v1.height) });
-          const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
-          const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
-          await pg.render({ canvasContext: x, viewport: vp }).promise;
-          const id = uid(); await putImage(id, c.toDataURL('image/jpeg', 0.75)); d.materials.push(id); added++;
-        }
-      } else if (/^image\//.test(f.type)) {
-        if (d.materials.length >= MAX_PAGES) { skipped++; continue; }
-        const id = uid(); await putImage(id, await shrinkImage(await fileToDataURL(f), 1200)); d.materials.push(id); added++;
-      }
+    for (const f of files.filter(f => /^image\//.test(f.type))) {
+      if (d.materials.length >= MAX_PAGES) { skipped++; continue; }
+      const id = uid(); await putImage(id, await shrinkImage(await fileToDataURL(f), 1200)); d.materials.push(id); added++;
     }
-    matMsg = `✓ Added ${added} page${added === 1 ? '' : 's'}.` + (skipped ? ` ${skipped} left out: the limit is ${MAX_PAGES} pages per deck.` : '');
-  } catch (e) { console.warn(e); matMsg = 'That file couldn’t be opened.' + techCode(e); }
-  save(d); await pushPicRule(d); render();
+    if (added || skipped) { matMsg = `✓ Added ${added} picture${added === 1 ? '' : 's'}.` + (skipped ? ` ${skipped} left out: the limit is ${MAX_PAGES} pages per deck.` : ''); save(d); await pushPicRule(d); }
+    const pdfFile = files.find(f => /pdf/i.test(f.type) || /\.pdf$/i.test(f.name));
+    if (pdfFile) {
+      matMsg = '⏳ Opening the PDF…'; renderSheet();
+      const lib = await loadPdfJs(), pdf = await lib.getDocument({ data: await pdfFile.arrayBuffer() }).promise;
+      const room = MAX_PAGES - d.materials.length;
+      matPick = { pdf, total: pdf.numPages, thumbs: [], sel: new Set(), room };
+      if (pdf.numPages <= room) for (let p = 1; p <= pdf.numPages; p++) matPick.sel.add(p);
+      matMsg = ''; renderSheet();
+      for (let p = 1; p <= pdf.numPages && matPick && matPick.pdf === pdf; p++) {
+        matPick.thumbs[p] = await renderPdfPage(pdf, p, 260, 0.6);
+        const im = document.querySelector(`[data-pg="${p}"] img`); if (im) { im.src = matPick.thumbs[p]; im.hidden = false; }
+      }
+      return;
+    }
+  } catch (e) { console.warn(e); matMsg = 'That file couldn’t be opened.' + techCode(e); matPick = null; }
+  render();
+}
+function togglePickPage(p) {
+  const m = matPick; if (!m) return;
+  if (m.sel.has(p)) m.sel.delete(p); else if (m.sel.size < m.room) m.sel.add(p);
+  else { matMsg = m.room ? `You can pick ${m.room} page${m.room === 1 ? '' : 's'}. Untick one first.` : `This deck already has ${MAX_PAGES} pages. Remove some to add more.`; }
+  const y = $('sheet').querySelector('.sheet').scrollTop; renderSheet(); $('sheet').querySelector('.sheet').scrollTop = y;
+}
+function pickNone() { if (matPick) { matPick.sel.clear(); matMsg = ''; renderSheet(); } }
+function cancelPick() { matPick = null; matMsg = ''; renderSheet(); }
+async function addPickedPages() {
+  const m = matPick, d = deck(); if (!m || !m.sel.size) return;
+  const pages = [...m.sel].sort((a, b) => a - b); matMsg = `⏳ Adding ${pages.length} page${pages.length === 1 ? '' : 's'}…`; m.busy = true; renderSheet();
+  try {
+    for (const p of pages) { if (d.materials.length >= MAX_PAGES) break; const id = uid(); await putImage(id, await renderPdfPage(m.pdf, p, 1200, 0.75)); d.materials.push(id); }
+    matMsg = `✓ Added ${pages.length} page${pages.length === 1 ? '' : 's'}.`;
+  } catch (e) { console.warn(e); matMsg = 'Adding those pages didn’t work.' + techCode(e); }
+  matPick = null; save(d); await pushPicRule(d); render();
+}
+function pagePickerHTML() {
+  const m = matPick, n = m.sel.size;
+  let h = `<div class="pickpdf"><p style="margin:0 0 4px"><b>Pick the pages to use</b> <span class="muted">(${m.total} in this PDF)</span></p>
+    <p class="muted" style="margin:0 0 8px">Tap the pages with pictures students will need. You have room for ${m.room} more page${m.room === 1 ? '' : 's'}.</p>
+    <div class="matgrid">`;
+  for (let p = 1; p <= m.total; p++) {
+    const on = m.sel.has(p), t = m.thumbs[p];
+    h += `<button class="matthumb pick${on ? ' sel' : ''}" data-pg="${p}" aria-pressed="${on}" aria-label="Page ${p}" onclick="togglePickPage(${p})">
+      <img class="mimg" ${t ? `src="${t}"` : 'hidden'} alt="Page ${p}">${t ? '' : '<span class="muted" style="display:block;padding:30px 0">…</span>'}
+      <span class="pgnum">${on ? '✓ ' : ''}${p}</span></button>`;
+  }
+  return h + `</div><div class="row mt"><button class="grow" onclick="cancelPick()">Cancel</button>${n ? `<button class="grow" onclick="pickNone()">Untick all</button>` : ''}
+    <button class="grow primary" ${n && !m.busy ? '' : 'disabled'} onclick="addPickedPages()">Add ${n} page${n === 1 ? '' : 's'}</button></div></div>`;
 }
 function removeMaterial(i) {
   const d = deck(); if (!confirm('Remove this page from the class materials?')) return;
@@ -895,7 +942,7 @@ function picRuleMenuHTML(d) {
     ${r === 'class' ? `<p style="margin:8px 0 4px"><b>Class materials</b> <span class="muted">(${n} of ${MAX_PAGES} pages)</span></p>
       ${n ? `<div class="matgrid">${d.materials.map((id, i) => `<div class="matthumb">${imgTag(id, 'mimg')}<button class="icon danger" aria-label="Remove page" onclick="removeMaterial(${i})">✕</button></div>`).join('')}</div>` : '<p class="muted" style="margin:0">No pages yet. Add your slides or handout as a PDF, or screenshots.</p>'}
       <input type="file" id="matIn" accept="application/pdf,.pdf,image/*" multiple hidden onchange="addMaterials(this)">
-      <button class="mt" ${n >= MAX_PAGES ? 'disabled' : ''} onclick="$('matIn').click()">＋ Add PDF or pictures</button>
+      ${matPick ? pagePickerHTML() : `<button class="mt" ${n >= MAX_PAGES ? 'disabled' : ''} onclick="$('matIn').click()">＋ Add PDF or pictures</button>`}
       ${matMsg ? `<div class="msg info">${esc(matMsg)}</div>` : ''}` : ''}`;
 }
 
@@ -1108,7 +1155,7 @@ const HELP = [
   { id: 'progress', teacher: true, icon: '📊', t: 'See how students are doing', s: ['Open the shared deck and tap 📊 How are my students doing?', 'Pick a class tab.', 'You’ll see which words students starred and which they missed.', 'Voice recordings are never saved.'] },
   { id: 'import', teacher: true, icon: '📄', t: 'Add many cards from a PDF or list', s: ['Open the deck and tap 📄 Add many cards from a PDF or list.', 'Choose a typed PDF, or paste a list (word – definition, one per line).', 'Want students to write the meanings? Check Words only, and paste just the words.', 'Check every row: fix it, uncheck it, or tap ⤴ to join a split definition.', 'Tap ＋ Add cards. Scanned pages and photos won’t work.'] },
   { id: 'library', teacher: true, icon: '📚', t: 'Teacher library', s: ['To share with teachers: open the deck, then tap 📚 Add to Teacher library in the Share box.', 'To use another teacher’s deck: on the home screen, tap 📚 Teacher library, find it, and tap Copy.', 'Your copy is yours to change. It doesn’t change theirs.'] },
-  { id: 'pics', teacher: true, icon: '🖼️', t: 'Control student pictures', s: ['Open the deck and tap ⋯ Deck.', 'Under Student pictures, pick Any, Class materials only, or Off.', 'For Class materials only, tap ＋ Add PDF or pictures and add your slides or handout (up to 25 pages).', 'Students then pick a page and crop the part they want. They can’t paste or choose other pictures.', 'Changes reach students who already copied the deck the next time they add or edit a card.'] },
+  { id: 'pics', teacher: true, icon: '🖼️', t: 'Control student pictures', s: ['Open the deck and tap ⋯ Deck.', 'Under Student pictures, pick Any, Class materials only, or Off.', 'For Class materials only, tap ＋ Add PDF or pictures, choose your slides as a PDF, and tick the pages with pictures students need (up to 25).', 'Students then pick a page and crop the part they want. They can’t paste or choose other pictures.', 'Changes reach students who already copied the deck the next time they add or edit a card.'] },
   { id: 'split', teacher: true, icon: '📑', t: 'Split a deck in two', s: ['Open the deck and tap ⋯ Deck → 📑 Duplicate deck.', 'Name the new deck, like Animal Cells.', 'Uncheck the cards that don’t belong, then tap Make the new deck.', 'Do it again for the other half, like Plant Cells.'] },
 ];
 const HELP_FOR = { home: 'deck', newDeck: 'deck', create: 'card', edit: 'syl', study: 'study', quiz: 'study', timeline: 'study', getDeck: 'get', print: 'menu', copyDeck: 'split', import: 'import', progress: 'progress', library: 'library', deck: 'study' };
@@ -1138,7 +1185,7 @@ function renderHelp() {
 /* ---------- ⋯ Deck menu (header button on every screen inside a deck) ---------- */
 const DECK_VIEWS = ['deck', 'create', 'edit', 'study', 'quiz', 'practice', 'timeline', 'print', 'progress', 'copyDeck', 'import'];
 let menuOpen = false, menuMsg = '';
-function openDeckMenu() { if (!deck()) return; menuOpen = true; menuMsg = ''; matMsg = ''; $('sheet').hidden = false; renderSheet(); }
+function openDeckMenu() { if (!deck()) return; menuOpen = true; menuMsg = ''; matMsg = ''; matPick = null; $('sheet').hidden = false; renderSheet(); }
 function closeDeckMenu() { menuOpen = false; $('sheet').hidden = true; }
 function renderSheet() {
   const d = deck(); if (!d) return closeDeckMenu();
