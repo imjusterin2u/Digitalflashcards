@@ -126,6 +126,7 @@ details.opts[open] > summary::after{content:' ▾'}
 .matthumb .icon{position:absolute;top:4px;right:4px;min-height:32px;min-width:32px;padding:0;background:#fff}
 .matthumb.pick:hover,.matthumb.pick:focus{outline:3px solid var(--forest)}
 .cropcv{margin:0 auto;max-width:100%;border:1px solid var(--steel);border-radius:10px;touch-action:none;cursor:crosshair;display:block}
+.fillbox{border:2px solid var(--forest)}.needs{color:var(--forest);font-weight:600}
 .pickrow{cursor:pointer}.pickrow input{width:26px;height:26px;flex:none}
 .improw{display:flex;gap:8px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--steel)}
 .improw>input{width:26px;height:26px;margin-top:12px;flex:none}.improw textarea{min-height:60px;margin-top:6px}.improw.off .grow{opacity:.45}
@@ -1025,18 +1026,23 @@ function createDeck() {
 function vDeck() {
   const d = deck(); if (!d) return go('home');
   $('title').textContent = d.name;
-  const st = d.cards.filter(c => c.star).length, dated = d.cards.filter(c => yearVal(c.when) !== null).length;
-  const n = d.cards.length, SHOW = 5, showAll = state.showAll || n <= SHOW + 1;
+  const st = readyCards(d).filter(c => c.star).length, dated = readyCards(d).filter(c => yearVal(c.when) !== null).length;
+  const n = d.cards.length, nr = readyCards(d).length, todo = n - nr, SHOW = 5, showAll = state.showAll || n <= SHOW + 1;
   let h = state.doneMsg ? `<div class="msg good">${esc(state.doneMsg)}</div>` : '';
   h += `<div class="panel deckhead"><div class="grow"><div style="font-size:1.25em;font-weight:700">${esc(d.name)}</div>
       <div class="muted"><span class="pill">${esc(d.subject)}</span>${n} card${n === 1 ? '' : 's'}${st ? ` · ⭐ ${st}` : ''}${d.fromCode && !isTeacher() ? ' · from your teacher' : ''}${d.fromTeacher ? ' · copied from ' + esc(d.fromTeacher) : ''}</div></div></div>`;
+  if (todo) h += isTeacher()
+    ? `<div class="panel fillbox"><b>✍️ ${todo} word${todo === 1 ? '' : 's'} without a meaning</b><p class="muted" style="margin:4px 0 0">Students write the meanings in their own copies. You can fill them in here too.</p></div>`
+    : `<div class="panel fillbox"><b>✍️ ${todo} word${todo === 1 ? '' : 's'} need${todo === 1 ? 's' : ''} your meaning</b>
+      <p class="muted" style="margin:4px 0 10px">Listen, say it, then write what it means. These words join your study tools when they have a meaning.</p>
+      <button class="primary big" onclick="startFill()">✍️ Start</button></div>`;
   h += `<div class="panel"><b>📚 Study tools</b>
-      ${n ? '' : '<p class="muted" style="margin:6px 0 0">Add a card below to start studying.</p>'}
+      ${nr ? '' : `<p class="muted" style="margin:6px 0 0">${n ? 'Write a meaning for a word to start studying.' : 'Add a card below to start studying.'}</p>`}
       <div class="tools">
-        ${tile('🃏', 'Study', 'Flip cards and hear them read aloud', 'startStudy(false)', n >= 1)}
-        ${tile('🗣️', 'Say it practice', 'Listen, then say each word', 'startPractice(false)', n >= 1)}
-        ${tile('🎧', 'Hear word → pick meaning', 'Match the word you hear to its meaning', 'startQuiz(false)', n >= 2, 'Needs 2+ cards')}
-        ${tile('🔁', 'Hear meaning → pick word', 'Match the meaning you hear to its word', 'startQuiz(true)', n >= 2, 'Needs 2+ cards')}
+        ${tile('🃏', 'Study', 'Flip cards and hear them read aloud', 'startStudy(false)', nr >= 1)}
+        ${tile('🗣️', 'Say it practice', 'Listen, then say each word', 'startPractice(false)', nr >= 1)}
+        ${tile('🎧', 'Hear word → pick meaning', 'Match the word you hear to its meaning', 'startQuiz(false)', nr >= 2, 'Needs 2+ cards')}
+        ${tile('🔁', 'Hear meaning → pick word', 'Match the meaning you hear to its word', 'startQuiz(true)', nr >= 2, 'Needs 2+ cards')}
         ${tile('📅', 'Timeline', 'Put the cards in order by date', 'startTimeline()', dated >= 3, 'Add a year to 3+ cards (➕ More on a card)')}
         ${st ? tile('⭐', `Practice starred (${st})`, 'Study just your tricky words', 'startStudy(true)', true, '', 'tstar') : ''}
       </div></div>`;
@@ -1047,7 +1053,7 @@ function vDeck() {
   (showAll ? d.cards : d.cards.slice(0, SHOW)).forEach(c => {
     h += `<div class="cardrow">
       <button class="icon" aria-label="Hear ${esc(c.term)}" onclick="speakCard('${c.id}','term')">🔊</button>
-      <div class="t"><b>${esc(c.term)}${c.imgId ? ' 🖼️' : ''}${c.when ? ` <span class="muted" style="font-weight:400">📅 ${esc(c.when)}</span>` : ''}</b><small>${c.hand ? '✍️ ' : ''}${esc(c.def || (c.hand ? 'Handwritten' : ''))}</small></div>
+      <div class="t"><b>${esc(c.term)}${c.imgId ? ' 🖼️' : ''}${c.when ? ` <span class="muted" style="font-weight:400">📅 ${esc(c.when)}</span>` : ''}</b><small>${hasMeaning(c) ? (c.hand ? '✍️ ' : '') + esc(c.def || 'Handwritten') : `<span class="needs">✍️ ${isTeacher() ? 'Students write the meaning' : 'Needs your meaning'}</span>`}</small></div>
       <button class="star" aria-label="Star" onclick="toggleStar('${c.id}')">${c.star ? '⭐' : '☆'}</button>
       <button class="icon" aria-label="Edit" onclick="go('edit',{deckId:'${d.id}',cardId:'${c.id}'})">✏️</button></div>`;
   });
@@ -1091,6 +1097,7 @@ const HELP = [
   { id: 'deck', icon: '🗂️', t: 'Make a deck', s: ['On the home screen, tap ＋ New deck.', 'Type your class, like Biology, and a name, like Cells.', 'Pick a card style, then tap Make deck.', 'Make one deck for each unit or chapter.'] },
   { id: 'card', icon: '🃏', t: 'Make a card', s: ['Open your deck and tap ＋ Add a card.', 'Type the word. If it looks misspelled, tap the suggestion.', 'Tap 🔊 to hear it, and 🐢 to hear it in parts.', 'Say the word. You get 3 tries.', 'Write the meaning: type it, tap 🎤 Talk to type, or tap ✍️ to write by hand.'] },
   { id: 'say', icon: '🎤', t: 'Say it isn’t hearing me', s: ['Tap the 🎤, say the whole word, then tap the 🎤 again.', 'Talk at a normal volume, close to the iPad or computer.', 'Listen with 🔊 or 🐢 first, then try again.', 'On an iPad, tap 🎙️ Record & compare. Record yourself, then play it next to the computer.', 'Still stuck after 3 tries? Tap Move on. That’s OK!'] },
+  { id: 'fill', icon: '✍️', t: 'Words that need my meaning', s: ['Some teachers give you the words, and you write the meanings.', 'Open the deck and tap ✍️ Start.', 'Listen to the word, then say it.', 'Write what it means in your own words. Add a picture if it helps.', 'Tap Next word until they’re all done. Then use the study tools.'] },
   { id: 'pic', icon: '🖼️', t: 'Add a picture or write by hand', s: ['Pictures are optional. Use them if they help you remember.', 'Take a screenshot of your class slides or notes.', 'On a Mac, press Cmd + Ctrl + Shift + 4, then tap 📋 Paste picture.', 'On an iPad, save the screenshot to Photos, then tap 🖼️ Choose picture.', 'If your teacher asked for class materials only, tap a page, drag a box around the part you want, and tap Use this part.', 'To write the meaning by hand, tap ✍️ Write it by hand and use your Crayon or finger.'] },
   { id: 'study', icon: '📚', t: 'Study tools', s: ['🃏 Study: flip each card and hear it read aloud.', '🗣️ Say it practice: listen, then say each word.', '🎧 Hear word → pick meaning, and 🔁 Hear meaning → pick word: little quizzes.', '📅 Timeline: put cards in order by date (needs years on 3+ cards).', 'Tap ☆ on a tricky card to star it. Then use ⭐ Practice starred.'] },
   { id: 'get', icon: '🔗', t: 'Get a deck from my teacher', s: ['On the home screen, tap 🔗 Get a deck from my teacher.', 'Type the code your teacher gives you.', 'The deck is now yours. You can add cards, star cards and study it.'] },
@@ -1099,7 +1106,7 @@ const HELP = [
   { id: 'syl', icon: '🔤', t: 'Fix syllables or how a word sounds', s: ['Tap ✏️ on the card.', 'Syllables: put dashes between the parts, like nu-cle-us.', 'How each part sounds: spell a part the way it should sound, like my-toe-kon-dree-uh.', 'Tap 🐢 to check it, then Save changes. Your fix is remembered for that word.'] },
   { id: 'share', teacher: true, icon: '👩‍🏫', t: 'Share a deck with a class', s: ['Open the deck. In 🔗 Share, type the class, like Period 2, and tap Get a share code.', 'Students tap Get a deck from my teacher and type the code.', 'Make one code per class period to see each class separately.', 'After you change the deck, tap 🔄 Update. Students who already copied it keep their own copy.'] },
   { id: 'progress', teacher: true, icon: '📊', t: 'See how students are doing', s: ['Open the shared deck and tap 📊 How are my students doing?', 'Pick a class tab.', 'You’ll see which words students starred and which they missed.', 'Voice recordings are never saved.'] },
-  { id: 'import', teacher: true, icon: '📄', t: 'Add many cards from a PDF or list', s: ['Open the deck and tap 📄 Add many cards from a PDF or list.', 'Choose a typed PDF, or paste a list (word – definition, one per line).', 'Check every row: fix it, uncheck it, or tap ⤴ to join a split definition.', 'Tap ＋ Add cards. Scanned pages and photos won’t work.'] },
+  { id: 'import', teacher: true, icon: '📄', t: 'Add many cards from a PDF or list', s: ['Open the deck and tap 📄 Add many cards from a PDF or list.', 'Choose a typed PDF, or paste a list (word – definition, one per line).', 'Want students to write the meanings? Check Words only, and paste just the words.', 'Check every row: fix it, uncheck it, or tap ⤴ to join a split definition.', 'Tap ＋ Add cards. Scanned pages and photos won’t work.'] },
   { id: 'library', teacher: true, icon: '📚', t: 'Teacher library', s: ['To share with teachers: open the deck, then tap 📚 Add to Teacher library in the Share box.', 'To use another teacher’s deck: on the home screen, tap 📚 Teacher library, find it, and tap Copy.', 'Your copy is yours to change. It doesn’t change theirs.'] },
   { id: 'pics', teacher: true, icon: '🖼️', t: 'Control student pictures', s: ['Open the deck and tap ⋯ Deck.', 'Under Student pictures, pick Any, Class materials only, or Off.', 'For Class materials only, tap ＋ Add PDF or pictures and add your slides or handout (up to 25 pages).', 'Students then pick a page and crop the part they want. They can’t paste or choose other pictures.', 'Changes reach students who already copied the deck the next time they add or edit a card.'] },
   { id: 'split', teacher: true, icon: '📑', t: 'Split a deck in two', s: ['Open the deck and tap ⋯ Deck → 📑 Duplicate deck.', 'Name the new deck, like Animal Cells.', 'Uncheck the cards that don’t belong, then tap Make the new deck.', 'Do it again for the other half, like Plant Cells.'] },
@@ -1249,7 +1256,7 @@ function vCreate() {
         A part sounds wrong? <button class="linkbtn" onclick="fixSay()">🔈 Fix how it sounds</button></p>`}
       <p class="center muted">Listen to how it sounds. Then you'll say it.</p>
       <button class="primary big" onclick="toStep3()">I'm ready to say it →</button>
-      <button class="big mt" onclick="state.step=1;render()">← Change the word</button></div>`;
+      ${s.fillId ? '' : `<button class="big mt" onclick="state.step=1;render()">← Change the word</button>`}</div>`;
   }
   if (s.step === 3) {
     h = `<div class="panel">${stepsBar(3)}<div class="steptitle">Step 3 of 4 · Say it</div>
@@ -1271,12 +1278,14 @@ function vCreate() {
       <div id="defMsg">${srBroken && s.defMode !== 'write' ? KEYBOARD_TIP : ''}</div>
       ${picUI()}
       ${moreUI(s.ex, s.when, !!(s.ex || s.when))}
-      <button class="primary big mt" onclick="saveCard()">✅ Save card</button></div>`;
+      <button class="primary big mt" onclick="saveCard()">✅ Save card</button>
+      ${isTeacher() && !s.fillId ? `<button class="big mt" onclick="saveCard(true)">Save the word only (students write the meaning)</button>` : ''}</div>`;
   }
   if (s.step === 5) {
+    const left = d.cards.filter(c => !hasMeaning(c)).length;
     h = `<div class="panel center"><div style="font-size:3em">🎉</div><div class="term">Card saved!</div>
       <p class="muted">“${esc(s.term)}” is in ${esc(d.name)}.</p>
-      <button class="primary big" onclick="go('create',{deckId:'${d.id}',step:1,term:''})">＋ Add another card</button>
+      ${s.fillId && left ? `<button class="primary big" onclick="startFill()">✍️ Next word (${left} left)</button>` : `<button class="primary big" onclick="go('create',{deckId:'${d.id}',step:1,term:''})">＋ Add another card</button>`}
       <button class="big mt" onclick="go('deck',{deckId:'${d.id}'})">Done</button></div>`;
   }
   $('app').innerHTML = h;
@@ -1544,17 +1553,19 @@ function dictate(fieldId, btnId) {
     }
   });
 }
-function saveCard() {
+function saveCard(wordOnly) {
   stopListening();
-  const def = $('def').value.trim(), hand = state.defMode === 'write' ? padToPNG() : null;
-  if (!def && !hand) { $('defMsg').innerHTML = `<div class="msg try">${state.defMode === 'write' ? 'Write' : 'Add'} what the word means first.</div>`; return; }
-  const c = { id: uid(), term: state.term, def, star: !!state.star, created: Date.now() };
+  const def = wordOnly ? '' : $('def').value.trim(), hand = !wordOnly && state.defMode === 'write' ? padToPNG() : null;
+  if (!def && !hand && !wordOnly) { $('defMsg').innerHTML = `<div class="msg try">${state.defMode === 'write' ? 'Write' : 'Add'} what the word means first.</div>`; return; }
+  const old = state.fillId && card(state.fillId);
+  const c = old || { id: uid(), term: state.term, star: !!state.star, created: Date.now() };
+  c.def = def; if (old) { delete old.hand; delete old.handUp; }
   if (hand) { c.hand = uid(); putImage(c.hand, hand).then(ok => { if (ok) { c.handUp = true; save(deck()); } }); }
   if (state.sylEdited && state.syl && state.syl !== autoSyl(state.term)) c.syl = state.syl;
   if (state.say && state.say !== sayText(state.term, c.syl)) c.say = state.say;
   const ex = ($('ex') && $('ex').value.trim()) || '', when = ($('when') && $('when').value.trim()) || '';
   if (ex) c.ex = ex; if (when) c.when = when;
-  const d = deck(); d.cards.push(c);
+  const d = deck(); if (!old) d.cards.push(c);
   if (state.img) { c.imgId = uid(); putImage(c.imgId, state.img).then(ok => { if (ok) { c.imgUp = true; save(d); } }); }
   save(d); state.step = 5; state.img = null; state.pad = null; state.defMode = 'type'; render();
 }
@@ -1724,6 +1735,12 @@ function parseList(text) {
   }
   return out.map(r => ({ term: r.term.replace(/[:\-–—=]+$/, '').trim(), def: r.def.replace(/\s+/g, ' ').trim(), on: true })).filter(r => r.term);
 }
+function parseWords(text) {
+  const seen = new Set();
+  return String(text).split(/\n|\t|,(?=\s*\S)/).map(l => l.replace(/^\s*(?:\d{1,3}[.)]|[•●▪◦*·-]|[a-z][.)])\s+/i, '').trim())
+    .filter(l => l && l.split(/\s+/).length <= 6 && !/^[_\s.]+$/.test(l) && !/^(name|date|period|class|hour|teacher)\s*:/i.test(l) && !seen.has(l.toLowerCase()) && seen.add(l.toLowerCase()))
+    .map(term => ({ term, def: '', on: true }));
+}
 function loadPdfJs() {
   if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
   return new Promise((res, rej) => {
@@ -1759,11 +1776,11 @@ async function importPdf(input) {
   try {
     const t = await pdfText(f);
     if (t.replace(/\s/g, '').length < 15) { state.impMsg = 'I couldn’t find any typed words in that PDF. It may be a scan or a picture of a page. Try copying the words from the original document and pasting them below.'; state.rows = null; }
-    else { state.paste = t.trim(); state.rows = parseList(t); state.impMsg = state.rows.length ? '' : 'I couldn’t find word and definition pairs. Check the text below and try again.'; }
+    else { state.paste = t.trim(); state.rows = state.wordsOnly ? parseWords(t) : parseList(t); state.impMsg = state.rows.length ? '' : 'I couldn’t find word and definition pairs. Check the text below and try again.'; }
   } catch (e) { console.warn(e); state.impMsg = 'That PDF couldn’t be opened.' + techCode(e); }
   state.impBusy = false; render();
 }
-function readPaste() { state.paste = $('impText').value; state.rows = parseList(state.paste); state.impMsg = state.rows.length ? '' : 'I couldn’t find any words. Put one word per line with its definition after a dash, colon or tab.'; render(); }
+function readPaste() { state.paste = $('impText').value; state.rows = state.wordsOnly ? parseWords(state.paste) : parseList(state.paste); state.impMsg = state.rows.length ? '' : 'I couldn’t find any words. Put one word per line with its definition after a dash, colon or tab.'; render(); }
 function vImport() {
   const d = deck(); if (!d || !isTeacher()) return go('deck', { deckId: state.deckId });
   $('title').textContent = 'Add many cards';
@@ -1773,12 +1790,13 @@ function vImport() {
     <button ${state.impBusy ? 'disabled' : ''} onclick="$('pdfIn').click()">📄 Choose a PDF</button>
     <hr><p style="margin:0"><b>📋 Or paste a list</b></p>
     <p class="muted" style="margin:4px 0 0">One card per line: <i>word – definition</i>, <i>word: definition</i>, or word and definition with a tab between them (Google Docs tables, Sheets and Quizlet exports work).</p>
+    <label class="toggle mt"><input type="checkbox" id="wordsOnly" ${state.wordsOnly ? 'checked' : ''} onchange="state.wordsOnly=this.checked"> Words only (students write the meanings)</label>
     <textarea id="impText" style="min-height:140px" placeholder="nucleus – controls the cell&#10;ribosome: makes proteins">${esc(state.paste || '')}</textarea>
     <button class="primary mt" onclick="readPaste()">Find the cards</button>
     ${state.impMsg ? `<div class="msg ${state.impBusy ? 'info' : 'try'}">${esc(state.impMsg)}</div>` : ''}</div>`;
   const rows = state.rows;
   if (rows && rows.length) {
-    const on = rows.filter(r => r.on && r.term && r.def).length;
+    const on = rows.filter(r => r.on && r.term.trim()).length, blank = rows.filter(r => r.on && r.term.trim() && !r.def.trim()).length;
     h += `<div class="panel"><div class="sechead"><b>Check the cards (${on} of ${rows.length})</b></div>
       <p class="muted" style="margin:0">Fix anything that's wrong. Uncheck rows that aren't cards. If a definition got split, tap ⤴ to join it onto the row above.</p>
       <div class="optrow"><button onclick="swapRows()">⇄ Swap words and definitions</button></div>`;
@@ -1786,10 +1804,10 @@ function vImport() {
       h += `<div class="improw${r.on ? '' : ' off'}"><input type="checkbox" aria-label="Include" ${r.on ? 'checked' : ''} onchange="state.rows[${i}].on=this.checked;rerenderKeep()">
         <div class="grow"><input value="${esc(r.term)}" aria-label="Word" oninput="state.rows[${i}].term=this.value">
         <textarea aria-label="Definition" oninput="state.rows[${i}].def=this.value">${esc(r.def)}</textarea>
-        ${r.term && !r.def ? '<small class="muted">Needs a definition</small>' : ''}</div>
+        ${r.term && !r.def ? '<small class="muted">No meaning: students will write it</small>' : ''}</div>
         ${i ? `<button class="icon" aria-label="Join with the row above" title="Join with the row above" onclick="joinRow(${i})">⤴</button>` : ''}</div>`;
     });
-    h += `</div><button class="primary big" ${on ? '' : 'disabled'} onclick="addImported()">＋ Add ${on} card${on === 1 ? '' : 's'} to “${esc(d.name)}”</button>`;
+    h += `</div>${blank ? `<p class="muted center">${blank} of these ${blank === 1 ? 'has' : 'have'} no meaning, so students will write ${blank === 1 ? 'it' : 'them'}.</p>` : ''}<button class="primary big" ${on ? '' : 'disabled'} onclick="addImported()">＋ Add ${on} card${on === 1 ? '' : 's'} to “${esc(d.name)}”</button>`;
   }
   $('app').innerHTML = h;
 }
@@ -1799,7 +1817,7 @@ function joinRow(i) { const a = state.rows[i - 1], b = state.rows[i]; a.def = [a
 function addImported() {
   const d = deck(), have = new Set(d.cards.map(c => c.term.toLowerCase()));
   let n = 0, dup = 0;
-  state.rows.filter(r => r.on && r.term.trim() && r.def.trim()).forEach(r => {
+  state.rows.filter(r => r.on && r.term.trim()).forEach(r => {
     const term = r.term.trim();
     if (have.has(term.toLowerCase())) { dup++; return; }
     have.add(term.toLowerCase());
@@ -1905,10 +1923,19 @@ function tile(icon, name, desc, action, enabled, whyNot = '', cls = '') {
   return `<button class="tool-tile ${cls}" ${enabled ? '' : 'disabled'} onclick="${action}"><span class="ti">${icon}</span><b>${name}</b><small>${enabled ? desc : whyNot || desc}</small></button>`;
 }
 
+/* ---------- Word-only cards: a teacher adds the word, each student writes the meaning ---------- */
+const hasMeaning = c => !!(c.def || c.hand);
+const readyCards = d => d.cards.filter(hasMeaning);
+function startFill() {
+  const d = deck(), c = d && d.cards.find(x => !hasMeaning(x)); if (!c) return go('deck', { deckId: d.id });
+  go('create', { deckId: d.id, step: 2, term: c.term, fillId: c.id, syl: c.syl || autoSyl(c.term), sylEdited: !!c.syl, say: c.say || '' });
+  speak(c.term);
+}
+
 /* ---------- Study (flip cards) ---------- */
 /* ---------- Say it practice ---------- */
 function startPractice(starredOnly) {
-  const d = deck(), list = shuffle(d.cards.filter(c => !starredOnly || c.star).map(c => c.id));
+  const d = deck(), list = shuffle(readyCards(d).filter(c => !starredOnly || c.star).map(c => c.id));
   if (!list.length) return;
   go('practice', { deckId: d.id, order: list, i: 0, firstTry: 0, gotIt: 0, missed: 0, starredOnly: !!starredOnly });
   loadPracticeWord(); render(); speak(state.term);
@@ -1969,7 +1996,7 @@ function practiceFlip() {
 
 function startStudy(starredOnly) {
   const d = deck();
-  const list = d.cards.filter(c => !starredOnly || c.star).map(c => c.id);
+  const list = readyCards(d).filter(c => !starredOnly || c.star).map(c => c.id);
   if (!list.length) return;
   go('study', { deckId: d.id, list, i: 0, flipped: false, starredOnly });
   readSide();
@@ -2006,13 +2033,13 @@ function moveCard(n) {
 /* ---------- Listen & match (quiz) ---------- */
 function startQuiz(reverse) {
   const d = deck();
-  go('quiz', { deckId: d.id, order: shuffle(d.cards.map(c => c.id)), i: 0, score: 0, missed: 0, reverse: !!reverse });
+  go('quiz', { deckId: d.id, order: shuffle(readyCards(d).map(c => c.id)), i: 0, score: 0, missed: 0, reverse: !!reverse });
   newQuestion();
 }
 function prepQuestion() {
   const s = state, d = deck(), c = card(s.order[s.i]), key = s.reverse ? 'term' : 'def';
   const k = x => key === 'def' && !x.def ? 'hand:' + x.hand : norm(x[key]);
-  const others = shuffle(d.cards.filter(x => x.id !== c.id && k(x) !== k(c))).slice(0, 3);
+  const others = shuffle(readyCards(d).filter(x => x.id !== c.id && k(x) !== k(c))).slice(0, 3);
   Object.assign(s, { choices: shuffle([c, ...others].map(x => x.id)), answered: null, showWord: false });
 }
 function newQuestion() {
@@ -2085,7 +2112,7 @@ function yearVal(w) {
   return v;
 }
 function startTimeline() {
-  const d = deck(), dated = shuffle(d.cards.filter(c => yearVal(c.when) !== null)).slice(0, 8);
+  const d = deck(), dated = shuffle(readyCards(d).filter(c => yearVal(c.when) !== null)).slice(0, 8);
   let items = dated.map(c => c.id);
   const inOrder = a => a.every((id, i) => !i || yearVal(card(id).when) >= yearVal(card(a[i - 1]).when));
   for (let k = 0; k < 20 && inOrder(items); k++) items = shuffle(items);
