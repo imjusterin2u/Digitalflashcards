@@ -135,6 +135,7 @@ details.opts[open] > summary::after{content:' ▾'}
 .sheet.drawsheet{max-width:860px}
 .pad.plain{background:#fff}
 .chips{display:flex;flex-wrap:wrap;gap:6px}.chip{border:1px solid var(--steel);border-radius:999px;padding:4px 6px 4px 12px;background:#fff}.chip .linkbtn{min-height:0;padding:0 4px}
+.langmore{margin-top:12px}.langmore summary{cursor:pointer;color:var(--forest);font-weight:600;min-height:32px}
 .accents{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.accents button{min-width:44px;min-height:44px;padding:0 8px;font-size:1.2em}
 .pickrow{cursor:pointer}.pickrow input{width:26px;height:26px;flex:none}
 .improw{display:flex;gap:8px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--steel)}
@@ -1113,9 +1114,9 @@ function vNewDeck() {
     <datalist id="subs">${subs.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
     <label for="dname">Deck name</label>
     <input id="dname" placeholder="Chapter 3 – Cells" autocomplete="off" onkeydown="if(event.key==='Enter')createDeck()">
-    <label>Language of the words</label>
-    <div class="seg2" id="newLang">${langSeg(state.newLang || 'en', 'pickNewLang')}</div>
-    <p class="muted" style="margin:0">For French or Spanish class. Meanings are still in English.</p>
+    <details class="langmore" ${state.newLang && state.newLang !== 'en' ? 'open' : ''}><summary>🌎 Other languages</summary>
+      <p class="muted" style="margin:6px 0">For French or Spanish class. Meanings are still in English.</p>
+      <div class="seg2" id="newLang">${langSeg(state.newLang || 'en', 'pickNewLang')}</div></details>
     <label>Pick your card style</label>
     <div id="newSw">${swatchesHTML(state.theme || 'mint', 'pickNewTheme')}</div>
     <button class="primary big mt" onclick="createDeck()">Make deck</button></div>`;
@@ -1211,7 +1212,7 @@ const HELP = [
   { id: 'card', icon: '🃏', t: 'Make a card', s: ['Open your deck and tap ＋ Add a card.', 'Type the word. If it looks misspelled, tap the suggestion.', 'Tap 🔊 to hear it, and 🐢 to hear it in parts.', 'Say the word. You get 3 tries.', 'Write the meaning: type it, tap 🎤 Talk to type, or tap ✍️ to write by hand.'] },
   { id: 'say', icon: '🎤', t: 'Say it isn’t hearing me', s: ['Tap the 🎤, say the whole word, then tap the 🎤 again.', 'Talk at a normal volume, close to the iPad or computer.', 'Listen with 🔊 or 🐢 first, then try again.', 'On an iPad, tap 🎙️ Record & compare. Record yourself, then play it next to the computer.', 'Still stuck after 3 tries? Tap Move on. That’s OK!'] },
   { id: 'fill', icon: '✍️', t: 'Words that need my meaning', s: ['Some teachers give you the words, and you write the meanings.', 'Open the deck and tap ✍️ Start.', 'Listen to the word, then say it.', 'Write what it means in your own words. Add a picture if it helps.', 'Tap Next word until they’re all done. Then use the study tools.'] },
-  { id: 'lang', icon: '🌎', t: 'French or Spanish words', s: ['When you make a deck, pick French or Spanish under Language of the words.', 'Type the word. Tap the accent buttons for letters like é or ñ.', 'The computer reads it in French or Spanish and listens for you to say it that way.', 'Write the meaning in English.', 'To change a deck’s language later, tap ⋯ Deck → Language of the words.'] },
+  { id: 'lang', icon: '🌎', t: 'French or Spanish words', s: ['When you make a deck, tap 🌎 Other languages and pick French or Spanish.', 'Type the word. Tap the accent buttons for letters like é or ñ.', 'The computer reads it in French or Spanish and listens for you to say it that way.', 'Write the meaning in English.', 'To change a deck’s language later, tap ⋯ Deck → 🌎 Other languages.'] },
   { id: 'pic', icon: '🖼️', t: 'Add a picture or write by hand', s: ['Pictures are optional. Use them if they help you remember.', 'Take a screenshot of your class slides or notes.', 'On a Mac, press Cmd + Ctrl + Shift + 4, then tap 📋 Paste picture.', 'On an iPad, save the screenshot to Photos, then tap 🖼️ Choose picture.', 'If your teacher asked for class materials only, tap a page, drag a box around the part you want, and tap Use this part.', 'You can also tap ✏️ Draw a picture and draw your own with your Crayon or finger.', 'To write the meaning by hand, tap ✍️ Write it by hand and use your Crayon or finger.'] },
   { id: 'study', icon: '📚', t: 'Study tools', s: ['🃏 Study: flip each card and hear it read aloud.', '🗣️ Say it practice: listen, then say each word.', '🎧 Hear word → pick meaning, and 🔁 Hear meaning → pick word: little quizzes.', '📅 Timeline: put cards in order by date (needs years on 3+ cards).', 'Tap ☆ on a tricky card to star it. Then use ⭐ Practice starred.'] },
   { id: 'get', icon: '🔗', t: 'Get a deck from my teacher', s: ['On the home screen, tap 🔗 Get a deck from my teacher.', 'Type the code your teacher gives you.', 'The deck is now yours. You can add cards, star cards and study it.'] },
@@ -1266,9 +1267,9 @@ function renderSheet() {
     <datalist id="rnSubs">${subs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
     <button class="primary mt" onclick="renameDeck()">Save name</button>
     ${menuMsg ? `<div class="msg good">${esc(menuMsg)}</div>` : ''}
-    <hr><p style="margin:0 0 4px"><b>🌎 Language of the words</b></p>
-    <div class="seg2">${langSeg(langOf(d), 'setLang')}</div>
-    <p class="muted" style="margin:0">${langOf(d) === 'en' ? 'Words are read, checked and spelled in English.' : `Words are read and checked in ${LANGS[langOf(d)].name}, with accent buttons for typing. Meanings stay in English.`}</p>
+    <hr><details class="langmore" ${langOf(d) !== 'en' ? 'open' : ''}><summary>🌎 ${langOf(d) === 'en' ? 'Other languages' : 'Language: ' + LANGS[langOf(d)].name}</summary>
+    <p class="muted" style="margin:6px 0">${langOf(d) === 'en' ? 'For French or Spanish class. Words are read and checked in that language. Meanings stay in English.' : `Words are read and checked in ${LANGS[langOf(d)].name}, with accent buttons for typing. Meanings stay in English.`}</p>
+    <div class="seg2">${langSeg(langOf(d), 'setLang')}</div></details>
     ${langOf(d) === 'en' ? `<hr><p style="margin:0 0 4px"><b>🔤 Syllable help</b></p>
     <div class="seg2">${[['auto', 'Auto'], ['always', 'Always'], ['off', 'Off']].map(([k, l]) => `<button class="${sylMode() === k ? 'on' : ''}" onclick="setSylMode('${k}')">${l}</button>`).join('')}</div>
     <p class="muted" style="margin:0">${{ auto: 'Long words (3+ syllables) are broken into syllables. Short words and names like “Battle of” are read whole.', always: 'Every word is broken into syllables.', off: 'No syllable breakdown. 🐢 reads the word slowly instead.' }[sylMode()]}</p>` : ''}
