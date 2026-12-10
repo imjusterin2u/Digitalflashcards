@@ -135,6 +135,7 @@ details.opts[open] > summary::after{content:' ▾'}
 .sheet.drawsheet{max-width:860px}
 .pad.plain{background:#fff}
 .chips{display:flex;flex-wrap:wrap;gap:6px}.chip{border:1px solid var(--steel);border-radius:999px;padding:4px 6px 4px 12px;background:#fff}.chip .linkbtn{min-height:0;padding:0 4px}
+.accents{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.accents button{min-width:44px;min-height:44px;padding:0 8px;font-size:1.2em}
 .pickrow{cursor:pointer}.pickrow input{width:26px;height:26px;flex:none}
 .improw{display:flex;gap:8px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--steel)}
 .improw>input{width:26px;height:26px;margin-top:12px;flex:none}.improw textarea{min-height:60px;margin-top:6px}.improw.off .grow{opacity:.45}
@@ -335,23 +336,48 @@ const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { c
 
 /* ---------- Text to speech ---------- */
 const hasTTS = 'speechSynthesis' in window;
-let voices = [];
-function loadVoices() { if (hasTTS) voices = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)); }
+let voices = [], allVoices = [];
+function loadVoices() { if (hasTTS) { allVoices = speechSynthesis.getVoices(); voices = allVoices.filter(v => /^en/i.test(v.lang)); } }
+/* Language of a deck's words (the front). Meanings stay in English. */
+const LANGS = {
+  en: { name: 'English', flag: '', tag: 'en-US' },
+  fr: { name: 'French', flag: '🇫🇷', tag: 'fr-FR', prefer: ['fr-FR', 'fr-CA'], accents: ['é', 'è', 'ê', 'ë', 'à', 'â', 'ç', 'î', 'ï', 'ô', 'û', 'ù', 'œ'] },
+  es: { name: 'Spanish', flag: '🇪🇸', tag: 'es-MX', prefer: ['es-MX', 'es-US', 'es-419', 'es-ES'], accents: ['á', 'é', 'í', 'ó', 'ú', 'ñ', 'ü', '¿', '¡'] }
+};
+const langOf = d => (d && LANGS[d.lang] && d.lang) || 'en';
+const deckLang = () => langOf(deck());
+function langVoice(lang) {
+  const L = LANGS[lang]; if (!L || lang === 'en') return null;
+  const mine = allVoices.filter(v => v.lang && v.lang.toLowerCase().startsWith(lang));
+  for (const t of L.prefer) { const v = mine.find(v => v.lang.replace('_', '-') === t); if (v) return v; }
+  return mine[0] || null;
+}
+const missingVoice = lang => hasTTS && lang !== 'en' && allVoices.length > 0 && !langVoice(lang);
 if (hasTTS) { loadVoices(); speechSynthesis.onvoiceschanged = () => { loadVoices(); if (view === 'settings') render(); }; }
 function pickVoice() {
   if (DB.settings.voiceURI) { const v = voices.find(v => v.voiceURI === DB.settings.voiceURI); if (v) return v; }
   return voices.find(v => v.lang === 'en-US' && /enhanced|premium|samantha|natural/i.test(v.name))
       || voices.find(v => v.lang === 'en-US') || voices[0];
 }
-function speak(text, slow = false) {
+function speak(text, slow = false, lang = 'en') {
   if (!hasTTS || !text) return;
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
-  const v = pickVoice();
-  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
+  const v = lang === 'en' ? pickVoice() : langVoice(lang) || pickVoice();
+  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = LANGS[lang].tag;
   u.rate = slow ? Math.min(0.5, DB.settings.rate * 0.6) : DB.settings.rate;
   speechSynthesis.speak(u);
 }
+function accentBar(inputId) {
+  const L = LANGS[deckLang()]; if (!L.accents) return '';
+  return `<div class="accents" aria-label="${L.name} letters">${L.accents.map(ch => `<button type="button" onmousedown="event.preventDefault()" onclick="typeChar('${inputId}','${ch}')">${ch}</button>`).join('')}</div>`;
+}
+function typeChar(id, ch) {
+  const el = $(id); if (!el) return;
+  const a = el.selectionStart ?? el.value.length, b = el.selectionEnd ?? a;
+  el.setRangeText(ch, a, b, 'end'); el.focus(); el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+const speakTerm = (text, slow) => speak(text, slow, deckLang());
 // Meanings and example sentences: words with a "how it sounds" fix (like bone names) are read the fixed way
 function fixSpeech(text) {
   return String(text || '').replace(/[A-Za-z][A-Za-z'-]*/g, w => { const e = dictGet(w); return e && e.say && e.txt ? e.say.replace(/-/g, ' ') : w; });
@@ -501,7 +527,7 @@ const lettersOf = t => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 function sylText(term, syl) { return syl && lettersOf(syl) === lettersOf(term) ? syl : autoSyl(term); }
 function sylWords(term, syl) { return sylText(term, syl).split(/\s+/).filter(Boolean).map(w => w.split('-').filter(Boolean)); }
 // Syllable help for the current deck: 'auto' (only words with 3+ syllables are broken up), 'always', or 'off'
-const sylMode = () => { const d = deck(); return (d && d.sylMode) || 'auto'; };
+const sylMode = () => { const d = deck(); return langOf(d) !== 'en' ? 'off' : (d && d.sylMode) || 'auto'; };
 // What to show and say for each piece. In Auto, short words stay whole ("Battle of Lex·ing·ton").
 function sylItems(term, syl, say) {
   const words = String(term || '').trim().split(/\s+/).filter(Boolean), sw = sylWords(term, syl), mode = sylMode();
@@ -576,14 +602,14 @@ function sayText(term, syl, say) {
 function sayParts(term, syl, elId, say) {
   if (!hasTTS || !term) return;
   speechSynthesis.cancel();
-  const tok = ++partsTok, items = sylItems(term, syl, say), v = pickVoice();
+  const tok = ++partsTok, items = sylItems(term, syl, say), lang = deckLang(), v = lang === 'en' ? pickVoice() : langVoice(lang) || pickVoice();
   const parts = items.map(it => it.speak);
   const el = elId ? $(elId) : null;
   if (el) el.innerHTML = sylChips(term, syl);
   const light = i => el && el.querySelectorAll('span').forEach(s => s.classList.toggle('on', i === 'all' || +s.dataset.i === i));
   const sayOne = (text, rate, done) => {
     const u = new SpeechSynthesisUtterance(text);
-    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
+    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = LANGS[lang].tag;
     u.rate = rate; let fired = false;
     const fin = () => { if (!fired) { fired = true; done(); } };
     u.onend = fin; u.onerror = fin; setTimeout(fin, 2500 + text.length * 250);
@@ -605,7 +631,7 @@ function listen({ onResult, onError, onNothing }) {
   if (!SR) { onError('unsupported'); return; }
   hush();
   let r; try { r = new SR(); } catch (e) { onError('unsupported'); return; }
-  r.lang = 'en-US'; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
+  r.lang = LANGS[deckLang()].tag; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
   let done = false;
   const finish = () => { done = true; clearTimeout(timer); activeRec = null; };
   r.onresult = e => {
@@ -627,7 +653,7 @@ function listenLong({ silenceMs = 1800, maxMs = 10000, onUpdate, onDone, onError
   if (!SR) { onError('unsupported'); return; }
   hush();
   let r; try { r = new SR(); } catch (e) { onError('unsupported'); return; }
-  r.lang = 'en-US'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 3;
+  r.lang = LANGS[deckLang()].tag; r.continuous = true; r.interimResults = true; r.maxAlternatives = 3;
   let done = false, stopping = false, full = '', alts = [], silT = null, stopT = null;
   const finish = (how, code) => {
     if (done) return; done = true;
@@ -693,6 +719,7 @@ function matches(target, alts) {
     if (t.length <= 4) return false;
     if (1 - lev(h, t) / Math.max(h.length, t.length) >= 0.75) return true;
     // Sounds the same even if the speech service spelled or split it differently (but not a partial word)
+    if (deckLang() !== 'en') return false;
     const kh = soundKey(a);
     return ks.length >= 3 && kh.length >= ks.length && 1 - lev(kh, ks) / Math.max(kh.length, ks.length) >= 0.8;
   });
@@ -1086,16 +1113,23 @@ function vNewDeck() {
     <datalist id="subs">${subs.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
     <label for="dname">Deck name</label>
     <input id="dname" placeholder="Chapter 3 – Cells" autocomplete="off" onkeydown="if(event.key==='Enter')createDeck()">
+    <label>Language of the words</label>
+    <div class="seg2" id="newLang">${langSeg(state.newLang || 'en', 'pickNewLang')}</div>
+    <p class="muted" style="margin:0">For French or Spanish class. Meanings are still in English.</p>
     <label>Pick your card style</label>
     <div id="newSw">${swatchesHTML(state.theme || 'mint', 'pickNewTheme')}</div>
     <button class="primary big mt" onclick="createDeck()">Make deck</button></div>`;
   $('dsub').focus();
 }
+const langSeg = (cur, fn) => Object.entries(LANGS).map(([k, L]) => `<button class="${cur === k ? 'on' : ''}" onclick="${fn}('${k}')">${L.flag ? L.flag + ' ' : ''}${L.name}</button>`).join('');
+function pickNewLang(k) { state.newLang = k; $('newLang').innerHTML = langSeg(k, 'pickNewLang'); }
+function setLang(k) { const d = deck(); if (k === 'en') delete d.lang; else d.lang = k; save(d); render(); }
 function pickNewTheme(id) { state.theme = id; $('newSw').innerHTML = swatchesHTML(id, 'pickNewTheme'); }
 function createDeck() {
   const name = $('dname').value.trim(), subject = $('dsub').value.trim() || 'Other';
   if (!name) { $('dname').focus(); return; }
   const d = { id: uid(), name, subject, cards: [], theme: state.theme || 'mint' };
+  if (state.newLang && state.newLang !== 'en') d.lang = state.newLang;
   DB.decks.push(d); save(d);
   go('create', { deckId: d.id, step: 1, term: '' });
 }
@@ -1107,6 +1141,7 @@ function vDeck() {
   const st = readyCards(d).filter(c => c.star).length, dated = readyCards(d).filter(c => yearVal(c.when) !== null).length;
   const n = d.cards.length, nr = readyCards(d).length, todo = n - nr, SHOW = 5, showAll = state.showAll || n <= SHOW + 1;
   let h = state.doneMsg ? `<div class="msg good">${esc(state.doneMsg)}</div>` : '';
+  if (missingVoice(langOf(d))) h += `<div class="msg try">This device doesn’t have a ${LANGS[langOf(d)].name} voice, so words will be read in English. To add one on an iPad: Settings → Accessibility → Spoken Content → Voices → ${LANGS[langOf(d)].name}. On a Mac: System Settings → Accessibility → Spoken Content → System voice → Manage Voices.</div>`;
   h += `<div class="panel deckhead"><div class="grow"><div style="font-size:1.25em;font-weight:700">${esc(d.name)}</div>
       <div class="muted"><span class="pill">${esc(d.subject)}</span>${n} card${n === 1 ? '' : 's'}${st ? ` · ⭐ ${st}` : ''}${d.fromCode && !isTeacher() ? ' · from your teacher' : ''}${d.fromTeacher ? ' · copied from ' + esc(d.fromTeacher) : ''}</div></div></div>`;
   if (todo) h += isTeacher()
@@ -1176,6 +1211,7 @@ const HELP = [
   { id: 'card', icon: '🃏', t: 'Make a card', s: ['Open your deck and tap ＋ Add a card.', 'Type the word. If it looks misspelled, tap the suggestion.', 'Tap 🔊 to hear it, and 🐢 to hear it in parts.', 'Say the word. You get 3 tries.', 'Write the meaning: type it, tap 🎤 Talk to type, or tap ✍️ to write by hand.'] },
   { id: 'say', icon: '🎤', t: 'Say it isn’t hearing me', s: ['Tap the 🎤, say the whole word, then tap the 🎤 again.', 'Talk at a normal volume, close to the iPad or computer.', 'Listen with 🔊 or 🐢 first, then try again.', 'On an iPad, tap 🎙️ Record & compare. Record yourself, then play it next to the computer.', 'Still stuck after 3 tries? Tap Move on. That’s OK!'] },
   { id: 'fill', icon: '✍️', t: 'Words that need my meaning', s: ['Some teachers give you the words, and you write the meanings.', 'Open the deck and tap ✍️ Start.', 'Listen to the word, then say it.', 'Write what it means in your own words. Add a picture if it helps.', 'Tap Next word until they’re all done. Then use the study tools.'] },
+  { id: 'lang', icon: '🌎', t: 'French or Spanish words', s: ['When you make a deck, pick French or Spanish under Language of the words.', 'Type the word. Tap the accent buttons for letters like é or ñ.', 'The computer reads it in French or Spanish and listens for you to say it that way.', 'Write the meaning in English.', 'To change a deck’s language later, tap ⋯ Deck → Language of the words.'] },
   { id: 'pic', icon: '🖼️', t: 'Add a picture or write by hand', s: ['Pictures are optional. Use them if they help you remember.', 'Take a screenshot of your class slides or notes.', 'On a Mac, press Cmd + Ctrl + Shift + 4, then tap 📋 Paste picture.', 'On an iPad, save the screenshot to Photos, then tap 🖼️ Choose picture.', 'If your teacher asked for class materials only, tap a page, drag a box around the part you want, and tap Use this part.', 'You can also tap ✏️ Draw a picture and draw your own with your Crayon or finger.', 'To write the meaning by hand, tap ✍️ Write it by hand and use your Crayon or finger.'] },
   { id: 'study', icon: '📚', t: 'Study tools', s: ['🃏 Study: flip each card and hear it read aloud.', '🗣️ Say it practice: listen, then say each word.', '🎧 Hear word → pick meaning, and 🔁 Hear meaning → pick word: little quizzes.', '📅 Timeline: put cards in order by date (needs years on 3+ cards).', 'Tap ☆ on a tricky card to star it. Then use ⭐ Practice starred.'] },
   { id: 'get', icon: '🔗', t: 'Get a deck from my teacher', s: ['On the home screen, tap 🔗 Get a deck from my teacher.', 'Type the code your teacher gives you.', 'The deck is now yours. You can add cards, star cards and study it.'] },
@@ -1230,9 +1266,12 @@ function renderSheet() {
     <datalist id="rnSubs">${subs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
     <button class="primary mt" onclick="renameDeck()">Save name</button>
     ${menuMsg ? `<div class="msg good">${esc(menuMsg)}</div>` : ''}
-    <hr><p style="margin:0 0 4px"><b>🔤 Syllable help</b></p>
+    <hr><p style="margin:0 0 4px"><b>🌎 Language of the words</b></p>
+    <div class="seg2">${langSeg(langOf(d), 'setLang')}</div>
+    <p class="muted" style="margin:0">${langOf(d) === 'en' ? 'Words are read, checked and spelled in English.' : `Words are read and checked in ${LANGS[langOf(d)].name}, with accent buttons for typing. Meanings stay in English.`}</p>
+    ${langOf(d) === 'en' ? `<hr><p style="margin:0 0 4px"><b>🔤 Syllable help</b></p>
     <div class="seg2">${[['auto', 'Auto'], ['always', 'Always'], ['off', 'Off']].map(([k, l]) => `<button class="${sylMode() === k ? 'on' : ''}" onclick="setSylMode('${k}')">${l}</button>`).join('')}</div>
-    <p class="muted" style="margin:0">${{ auto: 'Long words (3+ syllables) are broken into syllables. Short words and names like “Battle of” are read whole.', always: 'Every word is broken into syllables.', off: 'No syllable breakdown. 🐢 reads the word slowly instead.' }[sylMode()]}</p>
+    <p class="muted" style="margin:0">${{ auto: 'Long words (3+ syllables) are broken into syllables. Short words and names like “Battle of” are read whole.', always: 'Every word is broken into syllables.', off: 'No syllable breakdown. 🐢 reads the word slowly instead.' }[sylMode()]}</p>` : ''}
     ${isTeacher() ? picRuleMenuHTML(d) : ''}
     <hr><p style="margin:0"><b>🎨 Card style</b> <span class="muted">${esc(themeOf(d).name)}</span></p>${swatchesHTML(themeOf(d).id, 'setTheme')}
     <hr><div class="optrow" style="margin-top:0">
@@ -1252,7 +1291,7 @@ function renameDeck() {
   render();
 }
 function setSylMode(m) { const d = deck(); d.sylMode = m; save(d); render(); }
-function speakCard(id, side) { const c = card(id); if (c) side === 'term' ? speak(c.term) : sayMeaning(c.def); }
+function speakCard(id, side) { const c = card(id); if (c) side === 'term' ? speakTerm(c.term) : sayMeaning(c.def); }
 function toggleStar(id) { const c = card(id); if (!c) return; c.star = !c.star; save(deck()); render(); }
 function deleteDeck() {
   const d = deck(); if (!d || !confirm(`Delete “${d.name}” and all its cards?`)) return;
@@ -1281,7 +1320,7 @@ function sayStepHTML(s, nav) {
   else if (st === 'norec') msg = `<div class="msg info">This browser can't record. You can skip this step for now.${techCode(s.errCode)}</div>`;
 
   if (st === 'good') actions = `<button class="primary big" onclick="${nav.good}">${nav.goodLabel}</button>`;
-  else if (out) actions = `<button class="primary big" onclick="Object.assign(state,{tries:0,status:'',rec:'idle'});render();speak(state.term)">🔊 Hear it again</button>
+  else if (out) actions = `<button class="primary big" onclick="Object.assign(state,{tries:0,status:'',rec:'idle'});render();speakTerm(state.term)">🔊 Hear it again</button>
     <button class="big mt" onclick="${nav.move}">Move on →</button>`;
   else if (st === 'blocked' || st === 'norec') actions = `<button class="primary big" onclick="${nav.skip}">${nav.skipLabel}</button>`;
   else if (s.mode === 'keyboard') actions = `<p class="center"><b>Tap the box, then tap 🎤 on your keyboard and say the word.</b><br>
@@ -1291,11 +1330,11 @@ function sayStepHTML(s, nav) {
     ${inFrame ? '' : `<button class="big mt" onclick="Object.assign(state,{mode:'record',status:'',rec:'idle'});render()">🎙️ Record &amp; compare instead</button>`}
     <div class="tries mt" aria-label="Tries used">${tries}</div>`;
   else if (!rec) actions = `<button class="mic ${s.listening ? 'listening' : ''}" aria-label="Say the word" onclick="sayIt()">🎤</button>
-    <p class="center muted">${s.listening ? 'Listening… say the whole word. Tap the mic when you\'re done.' : 'Tap the mic, then say the word.'}</p>
+    <p class="center muted">${s.listening ? 'Listening… say the whole word. Tap the mic when you\'re done.' : 'Tap the mic, then say the word' + (deckLang() !== 'en' ? ` in ${LANGS[deckLang()].name} ${LANGS[deckLang()].flag}` : '') + '.'}</p>
     ${s.listening ? '<p id="liveHeard" class="center" style="font-weight:600;min-height:1.5em"></p>' : ''}<div class="tries" aria-label="Tries used">${tries}</div>`;
   else if (s.rec === 'done') actions = `<p class="center"><b>Listen and compare.</b> Do you sound like the computer?</p>
     <button class="primary big" onclick="compareClip()">▶️ Play me, then the computer</button>
-    <div class="row mt"><button class="grow" onclick="playClip(state.clipURL)">▶️ Just me</button><button class="grow" onclick="speak(state.term)">🔊 Just the computer</button></div>
+    <div class="row mt"><button class="grow" onclick="playClip(state.clipURL)">▶️ Just me</button><button class="grow" onclick="speakTerm(state.term)">🔊 Just the computer</button></div>
     <div class="row mt"><button class="grow primary" onclick="state.status='good';render()">✅ Sounds right</button><button class="grow" onclick="recTryAgain()">🔁 Try again</button></div>
     <button class="big mt" onclick="Object.assign(state,{mode:'keyboard',status:''});render()">⌨️🎤 Let the computer check me</button>
     <div class="tries mt" aria-label="Tries used">${tries}</div>`;
@@ -1307,8 +1346,8 @@ function sayStepHTML(s, nav) {
   return `${s.status === 'good' ? '' : hearRow()}${msg}${hearMe}${actions}`;
 }
 function hearRow() {
-  if (sylMode() === 'off') return `<div class="row" style="justify-content:center"><button onclick="speak(state.term)">🔊 Hear it</button><button onclick="speak(state.term,true)">🐢 Slow</button></div>`;
-  return `<div class="row" style="justify-content:center"><button onclick="speak(state.term)">🔊 Hear it</button><button onclick="sayParts(state.term,state.syl,'sylShow',state.say)">🐢 ${hasSplits(state.term, state.syl) ? 'Syllables' : 'Slow'}</button></div>
+  if (sylMode() === 'off') return `<div class="row" style="justify-content:center"><button onclick="speakTerm(state.term)">🔊 Hear it</button><button onclick="speakTerm(state.term,true)">🐢 Slow</button></div>`;
+  return `<div class="row" style="justify-content:center"><button onclick="speakTerm(state.term)">🔊 Hear it</button><button onclick="sayParts(state.term,state.syl,'sylShow',state.say)">🐢 ${hasSplits(state.term, state.syl) ? 'Syllables' : 'Slow'}</button></div>
     <div id="sylShow" class="sylshow">${sylChips(state.term, state.syl)}</div>`;
 }
 function vCreate() {
@@ -1317,11 +1356,11 @@ function vCreate() {
   $('title').textContent = d.name;
   const s = state; let h = '';
   if (s.step === 1) {
-    h = `<div class="panel">${stepsBar(1)}<div class="steptitle">Step 1 of 4 · Type the word</div>
+    h = `<div class="panel">${stepsBar(1)}<div class="steptitle">Step 1 of 4 · Type the word${deckLang() !== 'en' ? ` in ${LANGS[deckLang()].name} ${LANGS[deckLang()].flag}` : ''}</div>
       <input id="term" class="mt" value="${esc(s.term)}" placeholder="Type the word" autocomplete="off" autocapitalize="off" spellcheck="true"
         oninput="spellCheckInput('term','spellMsg')" onkeydown="if(event.key==='Enter')toStep2()">
-      <div id="spellMsg"></div>
-      <div class="row mt"><button onclick="speak($('term').value.trim())">🔊 Read it to me</button></div>
+      ${accentBar('term')}<div id="spellMsg"></div>
+      <div class="row mt"><button onclick="speakTerm($('term').value.trim())">🔊 Read it to me</button></div>
       ${s.err ? `<div class="msg try">${esc(s.err)}</div>` : ''}
       <button class="primary big mt" onclick="toStep2()">Next →</button>
       ${isTeacher() ? `<p class="center muted">Have a vocab list? <button class="linkbtn" onclick="go('import',{deckId:'${d.id}'})">📄 Add many cards from a PDF or list</button></p>` : ''}</div>`;
@@ -1344,7 +1383,7 @@ function vCreate() {
   }
   if (s.step === 4) {
     h = `<div class="panel">${stepsBar(4)}<div class="steptitle">Step 4 of 4 · Write the definition</div>
-      <div class="row mt"><b class="grow" style="font-size:1.3em">${esc(s.term)}</b><button class="icon" onclick="speak(state.term)" aria-label="Hear the word">🔊</button>${s.star ? '<span>⭐</span>' : ''}</div>
+      <div class="row mt"><b class="grow" style="font-size:1.3em">${esc(s.term)}</b><button class="icon" onclick="speakTerm(state.term)" aria-label="Hear the word">🔊</button>${s.star ? '<span>⭐</span>' : ''}</div>
       <label>What does it mean?</label>
       ${defModeTabs()}
       ${s.defMode === 'write' ? `${padHTML()}
@@ -1374,7 +1413,7 @@ function toStep2() {
   if (!t) { $('term').focus(); return; }
   if (deck().cards.some(c => norm(c.term) === norm(t))) { state.term = t; state.err = 'That word is already in this deck.'; return render(); }
   if (t !== state.term || !state.syl) Object.assign(state, { syl: autoSyl(t), sylEdited: false, say: '' });
-  Object.assign(state, { term: t, err: '', step: 2 }); render(); speak(t);
+  Object.assign(state, { term: t, err: '', step: 2 }); render(); speakTerm(t);
 }
 /* ---------- Spelling help ----------
    Checks typed words against (1) words in teachers' decks and the school word list, then (2) an English word list
@@ -1393,7 +1432,7 @@ async function loadSchoolTerms() {
 // Teachers' deck words become "known" spellings for everyone
 let termsTimer = null;
 function queueTerms(d) {
-  if (!isTeacher() || !window.FB || !d) return;
+  if (!isTeacher() || !window.FB || !d || langOf(d) !== 'en') return;
   clearTimeout(termsTimer);
   termsTimer = setTimeout(() => {
     const up = {};
@@ -1461,6 +1500,7 @@ function spellIssues(term) {
 let spellTimer = null;
 function spellCheckInput(inputId, msgId) {
   clearTimeout(spellTimer);
+  if (deckLang() !== 'en') { const b = $(msgId); if (b) b.innerHTML = ''; return; }
   spellTimer = setTimeout(async () => {
     await loadWords();
     const inp = $(inputId), box = $(msgId); if (!inp || !box) return;
@@ -1474,7 +1514,7 @@ function spellCheckInput(inputId, msgId) {
 function useSpelling(inputId, msgId, word, fix) {
   const inp = $(inputId);
   inp.value = inp.value.split(/(\s+)/).map(p => p.replace(/^[^\w]+|[^\w]+$/g, '') === word ? p.replace(word, fix) : p).join('');
-  speak(inp.value.trim()); spellCheckInput(inputId, msgId);
+  speakTerm(inp.value.trim()); spellCheckInput(inputId, msgId);
 }
 function okSpelling(inputId, msgId, word) {
   DB.okWords = [...new Set([...(DB.okWords || []), lettersOf(word)])]; save(); spellCheckInput(inputId, msgId);
@@ -1490,7 +1530,7 @@ function heardSpelling(term, heard) {
 }
 function useHeardSpelling() {
   const t = state.spellFix; if (!t) return;
-  Object.assign(state, { term: t, syl: autoSyl(t), sylEdited: false, say: '', spellFix: null }); render(); speak(t);
+  Object.assign(state, { term: t, syl: autoSyl(t), sylEdited: false, say: '', spellFix: null }); render(); speakTerm(t);
 }
 
 const KEYBOARD_TIP = `<div class="msg info">💡 Want to talk instead of type? Tap the box, then tap the 🎤 on your keyboard.</div>`;
@@ -1553,11 +1593,11 @@ function checkSaid() {
   state.said = ''; state.typed = 0;
   render();
 }
-function compareClip() { playClip(state.clipURL, () => speak(state.term)); }
+function compareClip() { playClip(state.clipURL, () => speakTerm(state.term)); }
 function recTryAgain() {
   state.tries++; state.rec = 'idle';
   state.status = state.tries >= 3 ? 'out' : 'retry';
-  render(); speak(state.term);
+  render(); speakTerm(state.term);
 }
 function toStep4(star) { stopListening(); Object.assign(state, { step: 4, star: !!star, listening: false }); render(); }
 // Inside the Google Arcade the page can't record, so use keyboard dictation; elsewhere record & compare
@@ -1659,8 +1699,8 @@ function vEdit() {
   }
   $('app').innerHTML = `<div class="panel">
     <label for="eterm">Word</label>
-    <div class="row"><input id="eterm" class="grow" style="width:auto" value="${esc(c.term)}" autocapitalize="off" oninput="spellCheckInput('eterm','espellMsg')"><button class="icon" onclick="speak($('eterm').value.trim())">🔊</button></div>
-    <div id="espellMsg"></div>
+    <div class="row"><input id="eterm" class="grow" style="width:auto" value="${esc(c.term)}" autocapitalize="off" oninput="spellCheckInput('eterm','espellMsg')"><button class="icon" onclick="speakTerm($('eterm').value.trim())">🔊</button></div>
+    ${accentBar('eterm')}<div id="espellMsg"></div>
     <label for="esyl">Syllables</label>
     <div class="row"><input id="esyl" class="grow" style="width:auto" value="${esc(sylText(c.term, c.syl))}" autocapitalize="off" spellcheck="false">
       <button class="icon" aria-label="Hear the syllables" onclick="sayParts($('eterm').value.trim(),$('esyl').value.trim(),'esylShow',$('esay').value.trim())">🐢</button></div>
@@ -1736,7 +1776,7 @@ function otherDeckOptions(curId) {
 function targetDeck(sel, from) {
   if (sel !== '__new') return DB.decks.find(d => d.id === sel);
   const name = (prompt('Name for the new deck:') || '').trim(); if (!name) return null;
-  const nd = { id: uid(), name, subject: from.subject, cards: [], theme: from.theme, sylMode: from.sylMode || 'auto' };
+  const nd = { id: uid(), name, subject: from.subject, cards: [], theme: from.theme, sylMode: from.sylMode || 'auto', ...(from.lang ? { lang: from.lang } : {}) };
   DB.decks.push(nd); return nd;
 }
 async function moveCopyCard(move) {
@@ -1779,6 +1819,7 @@ async function makeCopyDeck() {
   if (!name) { $('cpName').focus(); return; }
   const nd = { id: uid(), name, subject: sub, theme: d.theme, sylMode: d.sylMode || 'auto', cards: [] };
   if (d.picRule && d.picRule !== 'any') nd.picRule = d.picRule;
+  if (d.lang) nd.lang = d.lang;
   if (d.matCode) nd.matCode = d.matCode;
   if (d.materials && d.materials.length) nd.materials = await Promise.all(d.materials.map(async id => { const p = await getImage(id), n = uid(); if (p) await putImage(n, p); return n; }));
   for (const c of d.cards) if (state.pick.has(c.id)) nd.cards.push(await copyCardData(c));
@@ -2034,7 +2075,7 @@ const readyCards = d => d.cards.filter(hasMeaning);
 function startFill() {
   const d = deck(), c = d && d.cards.find(x => !hasMeaning(x)); if (!c) return go('deck', { deckId: d.id });
   go('create', { deckId: d.id, step: 2, term: c.term, fillId: c.id, syl: c.syl || autoSyl(c.term), sylEdited: !!c.syl, say: c.say || '' });
-  speak(c.term);
+  speakTerm(c.term);
 }
 
 /* ---------- Study (flip cards) ---------- */
@@ -2043,7 +2084,7 @@ function startPractice(starredOnly) {
   const d = deck(), list = shuffle(readyCards(d).filter(c => !starredOnly || c.star).map(c => c.id));
   if (!list.length) return;
   go('practice', { deckId: d.id, order: list, i: 0, firstTry: 0, gotIt: 0, missed: 0, starredOnly: !!starredOnly });
-  loadPracticeWord(); render(); speak(state.term);
+  loadPracticeWord(); render(); speakTerm(state.term);
 }
 function loadPracticeWord() {
   if (state.clipURL) URL.revokeObjectURL(state.clipURL);
@@ -2057,7 +2098,7 @@ function practiceNext(moveOn) {
   if (moveOn) { state.missed++; if (c) { c.star = true; c.misses = (c.misses || 0) + 1; save(deck()); } }
   else if (state.status === 'good') state.tries === 0 ? state.firstTry++ : state.gotIt++;
   state.i++;
-  if (state.i < state.order.length) { loadPracticeWord(); render(); speak(state.term); }
+  if (state.i < state.order.length) { loadPracticeWord(); render(); speakTerm(state.term); }
   else { state.step = 0; render(); }
 }
 function vPractice() {
@@ -2096,7 +2137,7 @@ function practiceFlip() {
   render();
   if (listening || !DB.settings.autoRead) return;
   const c = card(state.order[state.i]);
-  if (state.flipped) { if (c.def) sayMeaning(c.def + (c.ex ? '. Example: ' + c.ex : '')); } else speak(c.term);
+  if (state.flipped) { if (c.def) sayMeaning(c.def + (c.ex ? '. Example: ' + c.ex : '')); } else speakTerm(c.term);
 }
 
 function startStudy(starredOnly) {
@@ -2125,7 +2166,7 @@ function readSide(slow) {
   if (view !== 'study') return; const c = card(state.list[state.i]); if (!c) return;
   if (slow && !state.flipped && sylMode() !== 'off' && hasSplits(c.term, c.syl)) return sayParts(c.term, c.syl, 'studySyl', c.say);
   if (state.flipped && !c.def && !c.ex) return;   // handwritten only: nothing to read
-  if (state.flipped) sayMeaning((c.def || '') + (c.ex ? '. Example: ' + c.ex : ''), slow); else speak(c.term, slow);
+  if (state.flipped) sayMeaning((c.def || '') + (c.ex ? '. Example: ' + c.ex : ''), slow); else speakTerm(c.term, slow);
 }
 function flipCard() { state.flipped = !state.flipped; render(); if (DB.settings.autoRead) readSide(); }
 function moveCard(n) {
@@ -2149,7 +2190,7 @@ function prepQuestion() {
 }
 function newQuestion() {
   prepQuestion(); render();
-  const c = card(state.order[state.i]); if (!state.reverse || c.def) state.reverse ? sayMeaning(c.def) : speak(c.term);
+  const c = card(state.order[state.i]); if (!state.reverse || c.def) state.reverse ? sayMeaning(c.def) : speakTerm(c.term);
 }
 function vQuiz() {
   const s = state, d = deck(); if (!d) return go('home');
@@ -2170,7 +2211,7 @@ function vQuiz() {
   const c = card(s.order[s.i]), side = s.reverse ? 'term' : 'def';
   let h = `<p class="center muted">Question ${s.i + 1} of ${s.order.length} · Score ${s.score}</p><div class="panel center">`;
   if (!s.reverse) h += `<button class="primary big" onclick="speakCard('${c.id}','term')">🔊 Play the word</button>
-      <div class="row mt">${sylMode() === 'off' || !hasSplits(c.term, c.syl) ? `<button class="grow" onclick="speak(card('${c.id}').term,true)">🐢 Slow</button>`
+      <div class="row mt">${sylMode() === 'off' || !hasSplits(c.term, c.syl) ? `<button class="grow" onclick="speakTerm(card('${c.id}').term,true)">🐢 Slow</button>`
         : `<button class="grow" onclick="sayParts(card('${c.id}').term,card('${c.id}').syl,state.showWord||state.answered?'quizSyl':null,card('${c.id}').say)">🐢 Syllables</button>`}
         <button class="grow" onclick="state.showWord=!state.showWord;render()">${s.showWord ? '🙈 Hide word' : '👀 Show word'}</button></div>
       ${s.showWord || s.answered ? `<div class="term">${esc(c.term)}</div><div id="quizSyl" class="sylshow"></div>` : ''}`;
@@ -2285,7 +2326,7 @@ async function deckSnapshot(d) {
     cards.push(x);
   }
   const materials = []; for (const id of d.materials || []) { const p = await getImage(id); if (p) materials.push(p); }
-  return { picRule: d.picRule || 'any', ...(materials.length ? { materials } : {}), sylMode: d.sylMode || 'auto', owner: user.uid, teacher: user.displayName || user.email, name: d.name, subject: d.subject, theme: d.theme || 'mint', cards, updatedAt: Date.now() };
+  return { picRule: d.picRule || 'any', ...(materials.length ? { materials } : {}), sylMode: d.sylMode || 'auto', ...(d.lang ? { lang: d.lang } : {}), owner: user.uid, teacher: user.displayName || user.email, name: d.name, subject: d.subject, theme: d.theme || 'mint', cards, updatedAt: Date.now() };
 }
 function shareStatus(msg) { state.shareMsg = msg; if (view === 'deck') render(); }
 // Add a code for one class (the first one too)
@@ -2363,6 +2404,7 @@ function copyFromSnapshot(sh, extra) {
     nd.cards.push(n);
   });
   if (['class', 'off'].includes(sh.picRule)) nd.picRule = sh.picRule;
+  if (LANGS[sh.lang] && sh.lang !== 'en') nd.lang = sh.lang;
   if (nd.fromCode) nd.matCode = nd.fromCode;
   else if (Array.isArray(sh.materials)) nd.materials = sh.materials.filter(x => typeof x === 'string' && x.startsWith('data:image/')).slice(0, MAX_PAGES).map(p => { const id = uid(); putImage(id, p); return id; });
   DB.decks.push(nd); save(nd);
@@ -2476,7 +2518,7 @@ function vProgress() {
   h += `<div class="panel"><b>🔥 Hardest words</b><p class="muted" style="margin:4px 0 8px">Based on stars and missed answers.</p>`;
   if (!hard.length) h += `<p class="muted">No tricky words yet. Nice!</p>`;
   hard.forEach(w => {
-    h += `<div class="prow"><button class="icon" aria-label="Hear ${esc(w.t)}" onclick="speak(${esc(JSON.stringify(w.t))})">🔊</button>
+    h += `<div class="prow"><button class="icon" aria-label="Hear ${esc(w.t)}" onclick="speakTerm(${esc(JSON.stringify(w.t))})">🔊</button>
       <div class="grow"><b>${esc(w.t)}</b><div class="muted" style="font-size:.85em">⭐ ${w.stars} student${w.stars === 1 ? '' : 's'} · ✗ ${w.misses} miss${w.misses === 1 ? '' : 'es'}</div>
       <div class="hbar" style="width:${Math.max(6, Math.round(w.score / top * 100))}%"></div></div></div>`;
   });
